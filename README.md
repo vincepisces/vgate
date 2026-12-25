@@ -1,7 +1,7 @@
 ![vgate · 自托管 VPN 与代理管理面板](docs/hero.svg)
 
 <p align="center">
-  <a href="https://github.com/vincepisces/vgate/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/vincepisces/vgate?style=flat-square&amp;color=375BEB&amp;label=release"></a>
+  <a href="https://github.com/vincepisces/vgate/tags"><img alt="Latest Git tag" src="https://img.shields.io/github/v/tag/vincepisces/vgate?sort=semver&amp;style=flat-square&amp;color=375BEB&amp;label=version"></a>
   <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-0D9488?style=flat-square"></a>
   <img alt="Go" src="https://img.shields.io/badge/Go-1.27-087EA4?style=flat-square&amp;logo=go&amp;logoColor=white">
   <img alt="React" src="https://img.shields.io/badge/React-19-162544?style=flat-square&amp;logo=react">
@@ -12,7 +12,9 @@
 
 [安装与更新](#从-github-安装或更新) · [协议支持](#按需启用服务) · [本地开发](#本地开发与测试) · [更新记录](CHANGELOG.md) · [鸣谢](#鸣谢)
 
-在同一个面板中按需安装 **WireGuard、OpenVPN 和 MTProxy**，创建账号、导出客户端配置、查看连接状态和累计流量。首次部署只启动面板和本机管理服务，不安装任何协议，也不开放 VPN 端口。
+**vgate** 是一款免费、自托管的 VPN 与代理管理面板。你可以按需安装 **WireGuard、OpenVPN 和 MTProxy**，在同一处创建账号、导出客户端配置、查看在线状态和统计流量。
+
+首次部署只启动面板和本机管理服务，不安装任何协议，也不开放 VPN 端口。
 
 vgate 的前端、Go 后端、本机 agent、协议驱动、测试和部署脚本均以 MIT 许可证公开。没有付费解锁功能，不需要激活码或云端账号。可自行审阅、构建、修改和分发。第三方依赖与各协议程序沿用各自的许可证；当前部署方案依赖宝塔面板，宝塔不属于 vgate 源码。
 
