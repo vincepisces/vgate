@@ -1,0 +1,112 @@
+// Requires a fresh local VGATE_DEMO process. Never run actions against a real agent.
+import { chromium } from "playwright-core";
+import assert from "node:assert/strict";
+const browser = await chromium.launch({ channel: "chrome", headless: true });
+try {
+  const page = await browser.newPage();
+  page.setDefaultTimeout(7000);
+  const url = "http://127.0.0.1:8788/";
+  const first = await (await page.request.get(url + "api/overview")).json();
+  assert.equal(first.Demo, true);
+  assert.equal(first.Accounts.length, 0);
+  await page.clock.setFixedTime(new Date(2026, 11, 25, 12));
+  await page.goto(url);
+  await page.getByText("圣诞快乐").waitFor();
+  const click = (name, root = page) =>
+    root.getByRole("button", { name, exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  const confirm = async (label = "") => {
+    await click("确认" + label, dialog);
+    await dialog.waitFor({ state: "hidden" });
+  };
+  for (const p of first.Catalog) {
+    const card = page.locator("article").filter({ hasText: p.Name });
+    await click("安装", card);
+    await confirm("安装");
+    await click("账号", card);
+    await click("创建账号");
+    await dialog.locator("[name=Name]").fill("demo-user");
+    const vpn = p.ID === "openvpn";
+    const usePassword = dialog.getByRole("checkbox", {
+      name: "使用用户名和密码",
+    });
+    if (vpn) {
+      assert.equal(await usePassword.isChecked(), false);
+      assert.equal(await dialog.locator("[name=Login]").count(), 0);
+    } else assert.equal(await usePassword.count(), 0);
+    await confirm();
+    await page.getByText("离线", { exact: true }).waitFor();
+    assert.equal(await page.locator("td.traffic span").count(), 2);
+    assert.equal(
+      await page.locator("td.traffic span").first().innerText(),
+      "0 B",
+    );
+    await click("凭据");
+    await dialog.locator("textarea").waitFor();
+    assert.ok(
+      (await dialog.locator("textarea").inputValue()).includes("localhost"),
+    );
+    if (vpn) {
+      const profile = await dialog.locator("textarea").inputValue();
+      assert.ok(
+        profile.includes("<cert>") &&
+          profile.includes("<key>") &&
+          !profile.includes("auth-user-pass"),
+      );
+      await click("关闭", dialog);
+      await click("更多操作");
+      await usePassword.check();
+      const login = dialog.locator("[name=Login]"),
+        password = dialog.locator("[name=Password]");
+      assert.ok(
+        (await login.evaluate((el) => el.required)) &&
+          (await password.evaluate((el) => el.required)),
+      );
+      await login.fill("demo-login");
+      await password.fill("demo-test-only");
+      await click("保存修改");
+      await page.getByText("用户名：demo-login", { exact: true }).waitFor();
+      await click("凭据");
+      await dialog.getByText("demo-login", { exact: true }).waitFor();
+      await dialog.getByText("demo-test-only", { exact: true }).waitFor();
+      const profile2 = await dialog.locator("textarea").inputValue();
+      assert.ok(
+        profile2.includes("auth-user-pass") &&
+          !profile2.includes("<key>") &&
+          !profile2.includes("demo-test-only"),
+      );
+      await click("关闭", dialog);
+      await click("更多操作");
+      await usePassword.uncheck();
+      await click("保存修改");
+      await page.getByText("证书免密", { exact: true }).waitFor();
+    } else await click("关闭", dialog);
+    await click("更多操作");
+    await dialog.locator("[name=Note]").fill("test");
+    await click("保存修改");
+    await page.getByText("test", { exact: true }).waitFor();
+    await click("更多操作");
+    await click("停用", dialog);
+    await confirm();
+    await page.getByText("已停用", { exact: true }).waitFor();
+    await click("更多操作");
+    await click("删除账号", dialog);
+    await confirm();
+    await page.getByText("还没有账号").waitFor();
+    await click("协议中心");
+    for (const action of ["停止", "启动", "重启", "卸载"]) {
+      await click("管理", card);
+      await click(action + (action === "卸载" ? "协议" : "服务"), dialog);
+      await confirm(action);
+      await card
+        .getByRole("button", {
+          name: action === "卸载" ? "安装" : "管理",
+          exact: true,
+        })
+        .waitFor();
+    }
+    console.log(p.Name, "demo OK");
+  }
+} finally {
+  await browser.close();
+}

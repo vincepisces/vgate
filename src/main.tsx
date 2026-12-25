@@ -1,0 +1,1295 @@
+import { useState, useEffect, useRef, type FormEvent } from "react";
+import { createRoot } from "react-dom/client";
+import { siWireguard, siOpenvpn, siTelegram } from "simple-icons";
+import {
+  Boxes,
+  UsersRound,
+  ScrollText,
+  ChevronDown,
+  Search,
+  Download,
+  Server,
+  Plus,
+  MoreHorizontal,
+  Settings2,
+  Power,
+  RefreshCw,
+  KeyRound,
+  LogOut,
+  Copy,
+  UserRound,
+  LockKeyhole,
+  Eye,
+  EyeOff,
+  LoaderCircle,
+  Cpu,
+  MemoryStick,
+  HardDrive,
+  Clock3,
+  Info,
+  Network as Port,
+  Activity,
+  Trash2,
+  ArrowRight,
+  ArrowDown,
+  ArrowUp,
+  Snowflake,
+  ShieldCheck,
+  PackageCheck,
+  ArrowUpRight,
+  Layers3,
+} from "lucide-react";
+import { Network } from "./Network";
+import { Modal, Button } from "./ui";
+import "./style.css";
+
+type Protocol = {
+  ID: string;
+  Name: string;
+  Description: string;
+  Kind: string;
+  Port: number;
+  Transport: string;
+  Network: string;
+};
+type Account = {
+  ID: number;
+  Name: string;
+  Protocol: string;
+  AuthMode: string;
+  Login: string;
+  Note: string;
+  Enabled: boolean;
+  Expires: number;
+  Uploaded: number;
+  Downloaded: number;
+  LastSeen: number;
+  Connection: { State: "online" | "offline" | "unknown"; Since: number };
+  CreatedAt: string;
+};
+type Credential = {
+  Filename: string;
+  Content: string;
+  Username: string;
+  Password: string;
+};
+type Data = {
+  Demo: boolean;
+  Host: string;
+  Version: string;
+  Catalog: Protocol[];
+  Jobs: Record<string, string>;
+  Services: Record<string, { State: string; Error: string }>;
+  Accounts: Account[];
+  Events: {
+    ID: number;
+    Action: string;
+    Target: string;
+    CreatedAt: string;
+    Result: string;
+  }[];
+  System: {
+    OS: string;
+    CPU: number;
+    Arch: string;
+    Ram: number;
+    RamGB: number;
+    Disk: number;
+    DiskGB: number;
+    Uptime: number;
+    Load: number;
+  };
+};
+type Popup = { kind: string; p?: Protocol; a?: Account; cred?: Credential };
+const titles: Record<string, string> = {
+  install: "安装",
+  start: "启动",
+  stop: "停止",
+  remove: "卸载",
+  restart: "重启",
+  create: "创建账号",
+  edit: "编辑账号",
+  toggle: "更改账号状态",
+  reset: "重置凭据",
+  delete: "删除账号",
+  password: "修改密码",
+  export: "连接凭据",
+  manage: "服务管理",
+};
+const states: Record<string, string> = {
+  absent: "未安装",
+  running: "运行中",
+  stopped: "已停止",
+  unknown: "连接异常",
+};
+const tabs = [
+  { name: "协议中心", icon: Boxes },
+  { name: "账号管理", icon: UsersRound },
+  { name: "操作日志", icon: ScrollText },
+];
+const logos: Record<string, typeof siWireguard> = {
+  wireguard: siWireguard,
+  openvpn: siOpenvpn,
+  mtproxy: siTelegram,
+};
+function Logo({ id }: { id: string }) {
+  const icon = logos[id];
+  return (
+    <span className={"protocol-logo " + id}>
+      {icon ? (
+        <svg viewBox="0 0 24 24" fill={"#" + icon.hex}>
+          <path d={icon.path} />
+        </svg>
+      ) : (
+        <Boxes />
+      )}
+    </span>
+  );
+}
+const date = (v: number | string) =>
+  new Date(typeof v === "number" ? v * 1000 : v)
+    .toLocaleString("sv-SE")
+    .slice(0, 16);
+function bytes(n: number) {
+  const units = ["B", "KB", "MB", "GB", "TB", "PB"];
+  let i = 0;
+  while (n >= 1024 && i < units.length - 1) {
+    n /= 1024;
+    i++;
+  }
+  return `${Number(n.toFixed(i ? 2 : 0))} ${units[i]}`;
+}
+function Traffic({ account: x }: { account: Account }) {
+  const { State, Since } = x.Connection;
+  const online = State === "online";
+  const wg = x.Protocol === "wireguard";
+  const pending =
+    State === "unknown" && !x.LastSeen && !x.Uploaded && !x.Downloaded;
+  return (
+    <>
+      <td className="connection">
+        <span className={`badge ${online ? "running" : State}`}>
+          <i className="dot" />
+          {online
+            ? wg
+              ? "近期活跃"
+              : "在线"
+            : State === "unknown"
+              ? "待采集"
+              : "离线"}
+        </span>
+        {Since ? (
+          <small>连接于 {date(Since)}</small>
+        ) : x.LastSeen && (!online || wg) ? (
+          <small>
+            {wg ? "握手" : "最近"} {date(x.LastSeen)}
+          </small>
+        ) : null}
+      </td>
+      <td className="traffic">
+        <span>
+          <ArrowUp aria-label="上传" />
+          {pending ? "—" : bytes(x.Uploaded)}
+        </span>
+        <span>
+          <ArrowDown aria-label="下载" />
+          {pending ? "—" : bytes(x.Downloaded)}
+        </span>
+      </td>
+    </>
+  );
+}
+async function api(path: string, body?: object) {
+  const r = await fetch("/api/" + path, {
+    method: body ? "POST" : "GET",
+    headers: { "X-Vgate": "1", "Content-Type": "application/json" },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (r.status === 401 && path !== "login") throw Error("登录已过期");
+  const v = await r.json().catch(() => ({ error: "服务暂不可用" }));
+  if (!r.ok) throw Error(v.error || "操作失败");
+  return v;
+}
+function Brand() {
+  return (
+    <span className="brand">
+      <img src="/logo.svg" alt="" />
+      vgate
+    </span>
+  );
+}
+function Login({ refresh }: { refresh: () => void }) {
+  const [visible, show] = useState(false),
+    [busy, setBusy] = useState(false),
+    [err, setErr] = useState("");
+  async function login(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      await api("login", Object.fromEntries(new FormData(e.currentTarget)));
+      refresh();
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <main className="login">
+      <div className="login-box">
+        <section>
+          <Brand />
+          <h1>网络管理面板</h1>
+          <p>集中管理 VPN 协议、代理服务与访问账号</p>
+          <Network />
+        </section>
+        <form onSubmit={login}>
+          <h2>管理员登录</h2>
+          <label>
+            用户名
+            <div className="input">
+              <UserRound />
+              <input
+                name="Name"
+                defaultValue="admin"
+                autoComplete="username"
+                required
+              />
+            </div>
+          </label>
+          <label>
+            密码
+            <div className="input">
+              <LockKeyhole />
+              <input
+                name="Password"
+                autoFocus
+                type={visible ? "text" : "password"}
+                placeholder="请输入登录密码"
+                autoComplete="current-password"
+                required
+              />
+              <button
+                type="button"
+                aria-label={visible ? "隐藏密码" : "显示密码"}
+                onClick={() => show(!visible)}
+              >
+                {visible ? <EyeOff /> : <Eye />}
+              </button>
+            </div>
+          </label>
+          {err && <p className="err">{err}</p>}
+          <Button className="w-full h-11" disabled={busy}>
+            {busy ? (
+              <LoaderCircle className="spin" />
+            ) : (
+              <>
+                登录
+                <ArrowRight />
+              </>
+            )}
+          </Button>
+        </form>
+      </div>
+      <small>vgate · 完全开源的 VPN 管理面板 · MIT</small>
+    </main>
+  );
+}
+function Host({ data: d }: { data: Data }) {
+  const s = d.System;
+  return (
+    <section className="host card">
+      <div className="row">
+        <h2>
+          <Server />
+          服务器状态
+        </h2>
+        <span>
+          {s.OS} · {s.Arch}
+        </span>
+      </div>
+      <div className="meters">
+        {[
+          {
+            icon: Cpu,
+            name: "系统负载",
+            v: s.Load.toFixed(2),
+            suffix: s.CPU + " 核",
+          },
+          {
+            icon: MemoryStick,
+            name: "内存占用",
+            v: s.Ram != null ? s.Ram.toFixed(1) + "%" : "—",
+            suffix: s.RamGB ? s.RamGB.toFixed(1) + " GB" : "",
+          },
+          {
+            icon: HardDrive,
+            name: "磁盘占用",
+            v: s.Disk?.toFixed(1) + "%",
+            suffix: s.DiskGB?.toFixed(1) + " GB",
+          },
+          {
+            icon: Clock3,
+            name: "运行时间",
+            v: !s.Uptime
+              ? "—"
+              : s.Uptime < 3600
+                ? `${Math.floor(s.Uptime / 60)} 分钟`
+                : s.Uptime < 86400
+                  ? `${Math.floor(s.Uptime / 3600)} 小时 ${Math.floor((s.Uptime % 3600) / 60)} 分钟`
+                  : `${Math.floor(s.Uptime / 86400)} 天 ${Math.floor((s.Uptime % 86400) / 3600)} 小时`,
+            suffix: "",
+          },
+        ].map((x) => (
+          <div key={x.name}>
+            <span>
+              <x.icon />
+              {x.name}
+            </span>
+            <strong>{x.v}</strong> <small>{x.suffix}</small>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+function OpenVPNFields({ account }: { account?: Account }) {
+  const wasPassword = !!account && account.AuthMode !== "certificate";
+  const existing = wasPassword ? account.Login || account.Name : "";
+  const [enabled, setEnabled] = useState(wasPassword);
+  const [login, setLogin] = useState(existing);
+  const keepPassword = wasPassword && login === existing;
+  return (
+    <div className="vpn-auth">
+      <input
+        type="hidden"
+        name="AuthMode"
+        value={enabled ? "password" : "certificate"}
+      />
+      <label className="auth-toggle">
+        <input
+          type="checkbox"
+          checked={enabled}
+          onChange={(e) => setEnabled(e.target.checked)}
+        />
+        使用用户名和密码
+      </label>
+      {enabled ? (
+        <>
+          <label>
+            用户名
+            <input
+              name="Login"
+              autoComplete="off"
+              value={login}
+              onChange={(e) => setLogin(e.target.value)}
+              required
+              minLength={2}
+              maxLength={32}
+              placeholder="2–32 位，可与账号名称不同"
+            />
+          </label>
+          <label>
+            {keepPassword ? "新密码（留空保留原密码）" : "密码"}
+            <input
+              type="password"
+              name="Password"
+              autoComplete="new-password"
+              required={!keepPassword}
+              minLength={8}
+              maxLength={72}
+              placeholder="8–72 位，支持英文字母、数字和符号"
+            />
+          </label>
+        </>
+      ) : (
+        <p>
+          使用独立客户端证书，导入 .ovpn 文件即可连接，无需输入用户名和密码。
+        </p>
+      )}
+      {account && enabled !== wasPassword && (
+        <p className="auth-warning">
+          切换后原凭据将失效，请重新下载并导入 .ovpn 文件。
+        </p>
+      )}
+    </div>
+  );
+}
+function AccountFields({
+  account,
+  installed,
+  selected,
+}: {
+  account?: Account;
+  installed: Protocol[];
+  selected: string;
+}) {
+  const [protocol, setProtocol] = useState(
+    account?.Protocol || selected || installed[0]?.ID,
+  );
+  return (
+    <>
+      {!account && (
+        <label>
+          协议
+          <select
+            name="Protocol"
+            value={protocol}
+            onChange={(e) => setProtocol(e.target.value)}
+          >
+            {installed.map((p) => (
+              <option value={p.ID} key={p.ID}>
+                {p.Name}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      <label>
+        账号名称
+        <input
+          name="Name"
+          disabled={!!account}
+          defaultValue={account?.Name}
+          required
+          maxLength={32}
+          placeholder="例如 my-phone"
+        />
+      </label>
+      {protocol === "openvpn" && <OpenVPNFields account={account} />}
+    </>
+  );
+}
+function App() {
+  const [d, set] = useState<Data>(),
+    [auth, login] = useState(true),
+    [tab, setTab] = useState(0),
+    [menu, setMenu] = useState(false),
+    [filter, choose] = useState("全部协议"),
+    [q, search] = useState(""),
+    [selected, select] = useState(""),
+    [modal, popup] = useState<Popup>(),
+    [loading, wait] = useState(false),
+    [err, error] = useState(""),
+    [toast, notify] = useState(""),
+    [failure, setFailure] = useState("");
+  const latest = useRef(0);
+  const pending = useRef<
+    Record<string, { name: string; action: string; after: number }>
+  >({});
+  function open(m?: Popup) {
+    error("");
+    popup(m);
+    setMenu(false);
+  }
+  function go(i: number, protocol = "") {
+    setTab(i);
+    select(protocol);
+    search("");
+    setMenu(false);
+    open();
+  }
+  async function refresh() {
+    const id = ++latest.current;
+    try {
+      const r = await api("overview");
+      if (id !== latest.current) return;
+      for (const [key, job] of Object.entries(pending.current)) {
+        if (!r.Jobs[key]) {
+          const result = (r as Data).Events.find(
+            (x) =>
+              x.ID > job.after &&
+              x.Target === job.name &&
+              x.Action === job.action &&
+              x.Result !== "开始",
+          );
+          if (result) {
+            notify(`${job.name} ${job.action}：${result.Result}`);
+            delete pending.current[key];
+          }
+        }
+      }
+      set(r);
+      login(true);
+      setFailure("");
+    } catch (e) {
+      const msg = (e as Error).message;
+      if (msg === "登录已过期") {
+        login(false);
+        set(undefined);
+        open();
+      } else setFailure(msg);
+    }
+  }
+  useEffect(() => {
+    void refresh();
+  }, []);
+  useEffect(() => {
+    if (!d) return;
+    const t = setInterval(
+      refresh,
+      Object.keys(d.Jobs).length ? 2500 : tab === 1 ? 5000 : 20000,
+    );
+    return () => clearInterval(t);
+  }, [d, tab]);
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => notify(""), 3200);
+    return () => clearTimeout(t);
+  }, [toast]);
+  if (!auth) return <Login refresh={refresh} />;
+  if (!d)
+    return (
+      <div className="empty">
+        {failure ? (
+          <Button onClick={refresh}>重新连接</Button>
+        ) : (
+          <LoaderCircle className="spin" />
+        )}
+      </div>
+    );
+  const {
+    Accounts: accounts,
+    Services: services,
+    Catalog: list,
+    Jobs: jobs,
+  } = d;
+  const installed = list.filter((x) =>
+    ["stopped", "running"].includes(services[x.ID].State),
+  );
+  const christmas = new Date().getMonth() === 11;
+  const ports = (p: Protocol) => `${p.Transport} ${p.Port}`;
+  const has = (p: Protocol) => installed.includes(p);
+  const visible = list.filter(
+    (p) =>
+      (filter === "全部协议" ||
+        (filter === "已安装" ? has(p) : services[p.ID].State === "absent")) &&
+      (p.Name + p.Kind + p.Description)
+        .toLowerCase()
+        .includes(q.toLowerCase().trim()),
+  );
+  const rows = accounts.filter(
+    (x) =>
+      (!selected || x.Protocol === selected) &&
+      (x.Name + x.Login + x.Note)
+        .toLowerCase()
+        .includes(q.trim().toLowerCase()),
+  );
+  const { kind = "", p, a, cred } = modal || {};
+  async function task(fn: () => Promise<void>) {
+    wait(true);
+    error("");
+    try {
+      await fn();
+    } catch (e) {
+      error((e as Error).message);
+    } finally {
+      wait(false);
+    }
+  }
+  async function view(x: Account) {
+    open({ kind: "export", a: x });
+    await task(async () => {
+      const v = await api("accounts/export", x);
+      open({ kind: "export", a: x, cred: v });
+      void refresh();
+    });
+  }
+  async function submit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const data = Object.fromEntries(new FormData(e.currentTarget));
+    await task(async () => {
+      if (kind === "password") {
+        if (data.New !== data.Confirm) throw Error("两次新密码不一致");
+        await api("password", data);
+        location.reload();
+        return;
+      }
+      if (p && kind !== "create") {
+        await api(`service/${p.ID}/${kind}`, {});
+        pending.current[p.ID] = {
+          name: p.Name,
+          action: titles[kind],
+          after: d?.Events[0]?.ID || 0,
+        };
+        open();
+        notify("任务已提交，可在操作日志查看结果");
+        const ws = new WebSocket(
+          (location.protocol === "https:" ? "wss://" : "ws://") +
+            location.host +
+            "/api/progress",
+        );
+        ws.onmessage = ({ data }) => {
+          if (!Object.keys(JSON.parse(data)).length) void refresh();
+        };
+        ws.onclose = () => void refresh();
+      } else {
+        await api("accounts/" + kind, {
+          ID: a?.ID,
+          Protocol: a?.Protocol,
+          ...data,
+          Expires:
+            typeof data.Expires === "string"
+              ? data.Expires
+                ? Math.floor(new Date(data.Expires).valueOf() / 1000)
+                : 0
+              : a?.Expires,
+        });
+        notify(`${titles[kind]}成功`);
+        open();
+      }
+      await refresh();
+    });
+  }
+  function copy(text: string) {
+    navigator.clipboard
+      .writeText(text)
+      .then(() => notify("已复制到剪贴板"))
+      .catch(() => error("请手动复制"));
+  }
+  return (
+    <>
+      <header>
+        <div className="shell bar">
+          <button onClick={() => go(0)}>
+            <Brand />
+          </button>
+          <nav>
+            {tabs.map(({ name, icon: Icon }, i) => (
+              <button
+                className={tab === i ? "active" : ""}
+                key={i}
+                onClick={() => go(i)}
+              >
+                <Icon />
+                {name}
+              </button>
+            ))}
+          </nav>
+          <div className="identity">
+            <span className="domain">
+              <i className={failure ? "dot" : "dot green"} />
+              {d.Demo ? "本地演示" : d.Host}
+            </span>
+            <button onClick={() => setMenu(!menu)}>
+              <b>A</b>admin
+              <ChevronDown size={15} />
+            </button>
+            {menu && (
+              <>
+                <div className="dismiss" onClick={() => setMenu(false)} />
+                <div className="menu card">
+                  {d.Demo ? (
+                    <span>模拟模式，不修改系统</span>
+                  ) : (
+                    <>
+                      <button onClick={() => open({ kind: "password" })}>
+                        <KeyRound />
+                        修改密码
+                      </button>
+                      <button
+                        onClick={async () => {
+                          await api("logout", {});
+                          location.reload();
+                        }}
+                      >
+                        <LogOut />
+                        退出登录
+                      </button>
+                    </>
+                  )}
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      </header>
+      <main className="shell content">
+        {failure && <p className="err">连接中断，正在重试。{failure}</p>}
+        {tab === 0 && (
+          <section className={christmas ? "hero festive" : "hero"}>
+            <Network christmas={christmas} />
+            <div>
+              <h1>
+                协议中心
+                {christmas && (
+                  <span className="greeting">
+                    <Snowflake />
+                    圣诞快乐
+                  </span>
+                )}
+              </h1>
+              <p>按需安装和管理 VPN 与代理服务</p>
+              <div className="stats">
+                {[
+                  { icon: PackageCheck, name: "已安装", n: installed.length },
+                  {
+                    icon: Activity,
+                    name: "运行中",
+                    n: installed.filter(
+                      (x) => services[x.ID].State === "running",
+                    ).length,
+                  },
+                  { icon: UsersRound, name: "账号总数", n: accounts.length },
+                ].map((x) => (
+                  <span key={x.name}>
+                    <x.icon />
+                    {x.name}
+                    <b>{x.n}</b>
+                  </span>
+                ))}
+              </div>
+            </div>
+          </section>
+        )}
+        {tab !== 0 && (
+          <div className="row heading">
+            <h1>{tabs[tab].name}</h1>
+            {tab === 1 ? (
+              <Button
+                onClick={() =>
+                  installed.length ? open({ kind: "create" }) : go(0)
+                }
+              >
+                <Plus />
+                {installed.length ? "创建账号" : "安装协议"}
+              </Button>
+            ) : (
+              <Button variant="secondary" onClick={refresh}>
+                <RefreshCw />
+                刷新
+              </Button>
+            )}
+          </div>
+        )}
+        <div className="toolbar row">
+          {tab === 0 ? (
+            <div className="filters">
+              {["全部协议", "已安装", "未安装"].map((x, i) => (
+                <button
+                  className={filter === x ? "chosen" : ""}
+                  onClick={() => choose(x)}
+                  key={x}
+                >
+                  {x}
+                  {i === 0 && <small>{list.length}</small>}
+                </button>
+              ))}
+            </div>
+          ) : tab === 1 ? (
+            <select value={selected} onChange={(e) => select(e.target.value)}>
+              <option value="">全部协议</option>
+              {installed.map((p) => (
+                <option key={p.ID} value={p.ID}>
+                  {p.Name}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <span>最近 200 条操作记录</span>
+          )}
+          <div className="input search">
+            <Search />
+            <input
+              type="search"
+              placeholder={
+                ["搜索协议", "搜索账号、用户名或备注", "搜索操作记录"][tab]
+              }
+              value={q}
+              onChange={(e) => search(e.target.value)}
+            />
+          </div>
+        </div>
+        {tab === 0 ? (
+          <>
+            <section className="cards">
+              {visible.map((x) => {
+                const st = services[x.ID].State;
+                const job = jobs[x.ID];
+                return (
+                  <article key={x.ID} className="card">
+                    <div className="top">
+                      <Logo id={x.ID} />
+                      <div>
+                        <h2>{x.Name}</h2>
+                        <small>{x.Kind}</small>
+                      </div>
+                      <span className={"badge " + st}>
+                        <i className="dot" />
+                        {states[st]}
+                      </span>
+                    </div>
+                    <p>{services[x.ID].Error || x.Description}</p>
+                    <div className="actions row">
+                      <span>
+                        <Port />
+                        {ports(x)}
+                      </span>
+                      {job ? (
+                        <Button size="sm" disabled>
+                          <LoaderCircle className="spin" />
+                          {job}中
+                        </Button>
+                      ) : has(x) ? (
+                        <div className="flex gap-1">
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => go(1, x.ID)}
+                          >
+                            账号 <ArrowUpRight />
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            onClick={() => open({ kind: "manage", p: x })}
+                          >
+                            <Settings2 />
+                            管理
+                          </Button>
+                        </div>
+                      ) : (
+                        <Button
+                          size="sm"
+                          disabled={st === "unknown"}
+                          onClick={() => open({ kind: "install", p: x })}
+                        >
+                          <Download />
+                          安装
+                        </Button>
+                      )}
+                    </div>
+                  </article>
+                );
+              })}
+            </section>
+            {!visible.length && (
+              <div className="empty card">
+                <Layers3 />
+                暂无符合条件的协议
+                <Button
+                  variant="secondary"
+                  onClick={() => {
+                    choose("全部协议");
+                    search("");
+                  }}
+                >
+                  查看全部协议
+                </Button>
+              </div>
+            )}
+            <Host data={d} />
+          </>
+        ) : tab === 1 ? (
+          <div className="card table-wrap accounts">
+            {rows.length > 0 && (
+              <div className="traffic-summary">
+                <span>
+                  在线 / 账号{" "}
+                  <b>
+                    {rows.filter((x) => x.Connection.State === "online").length}{" "}
+                    / {rows.length}
+                  </b>
+                </span>
+                <span>
+                  累计上传{" "}
+                  <b>{bytes(rows.reduce((n, x) => n + x.Uploaded, 0))}</b>
+                </span>
+                <span>
+                  累计下载{" "}
+                  <b>{bytes(rows.reduce((n, x) => n + x.Downloaded, 0))}</b>
+                </span>
+              </div>
+            )}
+            {!rows.length ? (
+              <div className="empty">
+                <UsersRound />
+                {accounts.length
+                  ? "未找到匹配的账号"
+                  : installed.length
+                    ? "还没有账号"
+                    : "安装协议后即可创建账号"}
+              </div>
+            ) : (
+              <table>
+                <thead>
+                  <tr>
+                    {[
+                      "账号名称",
+                      "协议",
+                      "账号状态",
+                      "连接状态",
+                      "累计上传 / 下载",
+                      "到期时间",
+                      "操作",
+                    ].map((s) => (
+                      <th key={s}>{s}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows.map((x) => {
+                    const status = !x.Enabled
+                      ? "已停用"
+                      : x.Expires && x.Expires * 1000 < Date.now()
+                        ? "已过期"
+                        : "已启用";
+                    return (
+                      <tr key={x.ID}>
+                        <td>
+                          <strong>{x.Name}</strong>
+                          {x.Protocol === "openvpn" && (
+                            <small className="block">
+                              {x.AuthMode === "certificate"
+                                ? "证书免密"
+                                : `用户名：${x.Login || x.Name}`}
+                            </small>
+                          )}
+                          <small className="block">{x.Note}</small>
+                        </td>
+                        <td>
+                          <span className="flex items-center gap-2">
+                            <Logo id={x.Protocol} />
+                            {list.find((p) => p.ID === x.Protocol)?.Name}
+                          </span>
+                        </td>
+                        <td>
+                          <span
+                            className={
+                              "badge " +
+                              (status === "已启用" ? "running" : "stopped")
+                            }
+                          >
+                            <i className="dot" />
+                            {status}
+                          </span>
+                        </td>
+                        <Traffic account={x} />
+                        <td className="expiry">
+                          {x.Expires ? date(x.Expires) : "永久有效"}
+                        </td>
+                        <td>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            disabled={status !== "已启用"}
+                            onClick={() => view(x)}
+                          >
+                            <KeyRound />
+                            凭据
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            aria-label="更多操作"
+                            onClick={() => open({ kind: "edit", a: x })}
+                          >
+                            <MoreHorizontal />
+                          </Button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            )}
+            {rows.length > 0 && (
+              <p className="sampling">
+                每 5 秒刷新 · 从客户端角度统计上传和下载，短连接可能漏计。
+                {rows.some((x) => x.Protocol === "wireguard") &&
+                  "WireGuard 在 3 分钟内有握手视为在线。"}
+              </p>
+            )}
+          </div>
+        ) : (
+          <div className="card table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  {["操作时间", "操作类型", "目标", "结果"].map((s) => (
+                    <th key={s}>{s}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {d.Events.filter((x) =>
+                  (x.Action + x.Target + x.Result)
+                    .toLowerCase()
+                    .includes(q.toLowerCase()),
+                ).map((x) => (
+                  <tr key={x.ID}>
+                    <td>{date(x.CreatedAt)}</td>
+                    <td>{x.Action}</td>
+                    <td>{x.Target}</td>
+                    <td
+                      className={
+                        x.Result === "成功"
+                          ? "ok"
+                          : x.Result === "开始"
+                            ? ""
+                            : "err"
+                      }
+                    >
+                      {x.Result}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {!d.Events.length && <div className="empty">暂无操作记录</div>}
+          </div>
+        )}
+        <footer>
+          <span>
+            vgate <span>v{d.Version} · </span>
+            <a
+              href="https://github.com/vincepisces/vgate"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              GitHub · MIT 开源
+            </a>
+          </span>
+          <button onClick={refresh}>
+            <RefreshCw />
+            刷新状态
+          </button>
+        </footer>
+      </main>
+      {modal && (
+        <Modal
+          title={(p ? p.Name + " · " : "") + titles[kind]}
+          close={() => !loading && open()}
+        >
+          <form onSubmit={submit}>
+            {p && kind === "manage" ? (
+              <>
+                <div className="info">
+                  {states[services[p.ID].State]} · {ports(p)} ·{" "}
+                  {accounts.filter((x) => x.Protocol === p.ID).length} 个账号
+                </div>
+                <div className="stack">
+                  <Button type="button" onClick={() => go(1, p.ID)}>
+                    <UsersRound />
+                    管理账号
+                  </Button>
+                  {(services[p.ID].State === "running"
+                    ? ["restart", "stop"]
+                    : ["start"]
+                  ).map((k) => (
+                    <Button
+                      key={k}
+                      type="button"
+                      variant="secondary"
+                      onClick={() => open({ kind: k, p })}
+                    >
+                      <Power />
+                      {titles[k]}服务
+                    </Button>
+                  ))}
+                  <Button
+                    variant="ghost"
+                    type="button"
+                    className="text-red-600"
+                    onClick={() => open({ kind: "remove", p })}
+                  >
+                    <Trash2 />
+                    卸载协议
+                  </Button>
+                </div>
+              </>
+            ) : p ? (
+              <>
+                <p>
+                  确定要{titles[kind]} {p.Name} 服务吗？
+                </p>
+                <div className="info">
+                  <Info />
+                  {d.Demo
+                    ? "本地模拟操作，不会修改服务器。"
+                    : kind === "install"
+                      ? `将安装依赖并启动服务，放行 ${ports(p)} 端口。${p.Network ? `启用 IPv4 转发与 NAT，使用网段 ${p.Network}。` : ""}请确认云防火墙允许该端口。`
+                      : kind === "remove"
+                        ? "移除托管服务和网络规则，保留系统依赖与配置归档。"
+                        : "操作可能中断现有连接。"}
+                </div>
+              </>
+            ) : kind === "password" ? (
+              <>
+                {[
+                  ["Old", "原密码"],
+                  ["New", "新密码（至少 12 位）"],
+                  ["Confirm", "确认新密码"],
+                ].map(([n, l]) => (
+                  <label key={n}>
+                    {l}
+                    <input
+                      name={n}
+                      type="password"
+                      required
+                      autoComplete={
+                        n === "Old" ? "current-password" : "new-password"
+                      }
+                      minLength={n === "Old" ? 1 : 12}
+                    />
+                  </label>
+                ))}
+              </>
+            ) : kind === "export" ? (
+              cred ? (
+                <>
+                  <p>{a?.Name} · 仅向账号本人提供以下内容</p>
+                  {a?.Protocol === "openvpn" && !cred.Password && (
+                    <p className="info">
+                      证书免密连接。配置文件包含私钥，请妥善保管。
+                    </p>
+                  )}
+                  {[
+                    ["用户名", cred.Username],
+                    ["密码", cred.Password],
+                  ].map(
+                    ([label, value]) =>
+                      value && (
+                        <label key={label}>
+                          {label}
+                          <button
+                            type="button"
+                            className="flex items-center gap-2 text-left break-all"
+                            onClick={() => copy(value)}
+                          >
+                            {value}
+                            <Copy className="shrink-0" />
+                          </button>
+                        </label>
+                      ),
+                  )}
+                  <textarea readOnly rows={7} value={cred.Content} />
+                  <div className="flex justify-end gap-2">
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      onClick={() => copy(cred.Content)}
+                    >
+                      <Copy />
+                      复制
+                    </Button>
+                    {cred.Filename && (
+                      <Button
+                        type="button"
+                        onClick={() => {
+                          const url = URL.createObjectURL(
+                            new Blob([cred.Content], { type: "text/plain" }),
+                          );
+                          const link = document.createElement("a");
+                          link.href = url;
+                          link.download = cred.Filename;
+                          link.click();
+                          setTimeout(() => URL.revokeObjectURL(url), 1000);
+                        }}
+                      >
+                        <Download />
+                        下载配置
+                      </Button>
+                    )}
+                  </div>
+                </>
+              ) : loading ? (
+                <LoaderCircle className="spin" />
+              ) : null
+            ) : kind === "create" || kind === "edit" ? (
+              <>
+                <AccountFields
+                  account={a}
+                  installed={installed}
+                  selected={selected}
+                />
+                <label>
+                  备注
+                  <input
+                    name="Note"
+                    maxLength={100}
+                    defaultValue={a?.Note}
+                    placeholder="选填"
+                  />
+                </label>
+                <label>
+                  到期时间（留空永久有效）
+                  <input
+                    type="datetime-local"
+                    name="Expires"
+                    defaultValue={
+                      a?.Expires ? date(a.Expires).replace(" ", "T") : ""
+                    }
+                  />
+                </label>
+                {a && (
+                  <div className="row">
+                    {["toggle", "reset", "delete"].map((k) => (
+                      <Button
+                        key={k}
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className={k === "delete" ? "text-red-600" : ""}
+                        onClick={() => open({ kind: k, a })}
+                      >
+                        {k === "toggle"
+                          ? a.Enabled
+                            ? "停用"
+                            : "启用"
+                          : titles[k]}
+                      </Button>
+                    ))}
+                  </div>
+                )}
+              </>
+            ) : (
+              <p>
+                确定要
+                {kind === "toggle"
+                  ? a?.Enabled
+                    ? "停用"
+                    : "启用"
+                  : titles[kind]}
+                「{a?.Name}」吗？{kind !== "toggle" && " 原凭据将立即失效。"}
+              </p>
+            )}
+            {err && <p className="err">{err}</p>}
+            {!["manage", "export"].includes(kind) && (
+              <div className="buttons">
+                <Button
+                  type="button"
+                  disabled={loading}
+                  variant="secondary"
+                  onClick={() => open()}
+                >
+                  取消
+                </Button>
+                <Button
+                  disabled={loading}
+                  variant={
+                    ["remove", "delete", "stop"].includes(kind)
+                      ? "danger"
+                      : "primary"
+                  }
+                >
+                  {loading && <LoaderCircle className="spin" />}
+                  {kind === "edit"
+                    ? "保存修改"
+                    : "确认" + (p ? titles[kind] : "")}
+                </Button>
+              </div>
+            )}
+          </form>
+        </Modal>
+      )}
+      {toast && (
+        <div className="toast">
+          <Info />
+          {toast}
+        </div>
+      )}
+    </>
+  );
+}
+createRoot(document.getElementById("root")!).render(<App />);
