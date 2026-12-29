@@ -1,4 +1,10 @@
-export function Network({ christmas = false }: { christmas?: boolean }) {
+export function Network({
+  christmas = false,
+  newYear,
+}: {
+  christmas?: boolean;
+  newYear?: number;
+}) {
   return (
     <svg
       className="network"
@@ -88,7 +94,7 @@ export function Network({ christmas = false }: { christmas?: boolean }) {
       <use href="#pin" x="429" y="191" />
       <use href="#node" x="153" y="154" />
       <use href="#node" x="532" y="42" />
-      {!christmas && <use href="#node" x="231" y="56" />}
+      {!christmas && !newYear && <use href="#node" x="231" y="56" />}
       <g transform="translate(354 86)">
         <ellipse
           rx="104"
@@ -117,6 +123,7 @@ export function Network({ christmas = false }: { christmas?: boolean }) {
         </g>
       </g>
       {christmas && <Christmas />}
+      {newYear && <NewYear year={newYear} />}
     </svg>
   );
 }
@@ -231,6 +238,78 @@ function Christmas() {
             r={1 + (i % 3) * 0.7}
           />
         ))}
+      </g>
+    </g>
+  );
+}
+
+function NewYear({ year }: { year: number }) {
+  return (
+    <g>
+      <defs>
+        <linearGradient id="gold" x2="0" y2="1">
+          <stop stopColor="#fff8bf" />
+          <stop offset=".6" stopColor="#ffc948" />
+          <stop offset="1" stopColor="#ff9844" />
+        </linearGradient>
+        <g id="burst" strokeLinecap="round">
+          {Array.from({ length: 18 }, (_, i) => (
+            <g key={i} transform={`rotate(${20 * i})`}>
+              <path
+                d={i % 2 ? "M0 -9v-9" : "M0 -13v-16"}
+                stroke="currentColor"
+                strokeWidth="3"
+              />
+              <circle cy={i % 2 ? -26 : -38} r="2.2" fill="white" />
+            </g>
+          ))}
+          <circle r="4" fill="#fff4be" />
+        </g>
+      </defs>
+      <g className="fireworks">
+        <use href="#burst" x="223" y="60" color="#fa8352" />
+        <use
+          href="#burst"
+          transform="translate(507 75) scale(1.35)"
+          color="#ffbf35"
+        />
+        <use
+          href="#burst"
+          transform="translate(436 34) scale(.62)"
+          color="#9870ff"
+        />
+        <use
+          href="#burst"
+          transform="translate(556 164) scale(.67)"
+          color="#ed639e"
+        />
+      </g>
+      <g transform="translate(245 160) rotate(-10)">
+        <text
+          textAnchor="middle"
+          y="5"
+          fontSize="48"
+          fontWeight="900"
+          letterSpacing="-2"
+          stroke="#93501d"
+          strokeLinejoin="round"
+          strokeWidth="4"
+          fill="#e57e35"
+        >
+          {year}
+        </text>
+        <text
+          textAnchor="middle"
+          fontSize="48"
+          fontWeight="900"
+          letterSpacing="-2"
+          stroke="white"
+          strokeWidth="4"
+          paintOrder="stroke"
+          fill="url(#gold)"
+        >
+          {year}
+        </text>
       </g>
     </g>
   );

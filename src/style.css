@@ -1192,3 +1192,33 @@ textarea {
     display: none;
   }
 }
+.new-year {
+  background: linear-gradient(
+    110deg,
+    #fff6e8,
+    #f6f2ff 44%,
+    #d4dcff 72%,
+    #b4c6ff
+  );
+}
+.new-year .greeting {
+  color: #93400c;
+  background: #fff1c7;
+  box-shadow: 0 0 0 1px #ffd592;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .fireworks use {
+    animation: glimmer 2.6s ease-in-out infinite alternate;
+  }
+  .fireworks use:nth-child(even) {
+    animation-delay: -2.6s;
+  }
+  @keyframes glimmer {
+    from {
+      opacity: 0.55;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+}

@@ -12,6 +12,19 @@ try {
   await page.clock.setFixedTime(new Date(2026, 11, 25, 12));
   await page.goto(url);
   await page.getByText("圣诞快乐").waitFor();
+  for (const [day, greeting] of [
+    [new Date(2026, 11, 26), "喜迎 2027"],
+    [new Date(2027, 0, 1), "2027 新年快乐"],
+    [new Date(2027, 0, 8), ""],
+    [new Date(2027, 11, 31), "喜迎 2028"],
+  ]) {
+    await page.clock.setFixedTime(day);
+    await page.reload();
+    await page.locator(".hero").waitFor();
+    assert.equal(await page.locator(".greeting").count(), Number(!!greeting));
+    if (greeting)
+      assert.equal(await page.locator(".greeting").innerText(), greeting);
+  }
   const click = (name, root = page) =>
     root.getByRole("button", { name, exact: true }).click();
   const dialog = page.getByRole("dialog");

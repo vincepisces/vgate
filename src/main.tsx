@@ -38,6 +38,7 @@ import {
   ArrowDown,
   ArrowUp,
   Snowflake,
+  Sparkles,
   ShieldCheck,
   PackageCheck,
   ArrowUpRight,
@@ -998,7 +999,13 @@ function App() {
   const installed = list.filter((x) =>
     ["stopped", "running"].includes(services[x.ID].State),
   );
-  const christmas = new Date().getMonth() === 11;
+  const today = new Date();
+  const december = today.getMonth() === 11;
+  const christmas = december && today.getDate() <= 25;
+  const newYear =
+    (december && !christmas) || (today.getMonth() === 0 && today.getDate() <= 7)
+      ? today.getFullYear() + Number(december)
+      : undefined;
   const ports = (p: Protocol) =>
     p.ID === "ikev2" ? "UDP 500 / 4500" : `${p.Transport} ${p.Port}`;
   const has = (p: Protocol) => installed.includes(p);
@@ -1166,11 +1173,25 @@ function App() {
       <main className="shell content">
         {failure && <p className="err">连接中断，正在重试。{failure}</p>}
         {tab === 0 && (
-          <section className={christmas ? "hero festive" : "hero"}>
-            <Network christmas={christmas} />
+          <section
+            className={
+              newYear
+                ? "hero festive new-year"
+                : christmas
+                  ? "hero festive"
+                  : "hero"
+            }
+          >
+            <Network christmas={christmas} newYear={newYear} />
             <div>
               <h1>
                 协议中心
+                {newYear && (
+                  <span className="greeting">
+                    <Sparkles />
+                    {december ? `喜迎 ${newYear}` : `${newYear} 新年快乐`}
+                  </span>
+                )}
                 {christmas && (
                   <span className="greeting">
                     <Snowflake />
