@@ -35,6 +35,7 @@ import {
   Activity,
   Trash2,
   ArrowRight,
+  ArrowUpDown,
   ArrowDown,
   ArrowUp,
   Snowflake,
@@ -55,6 +56,18 @@ import {
 } from "lucide-react";
 import { Network } from "./Network";
 import { Modal, Button } from "./ui";
+import {
+  type Account,
+  type Field,
+  compareAccounts,
+  defaultSort,
+  loadSort,
+  sortFields,
+  sortKey,
+  statusOf,
+  used,
+  monthly,
+} from "./accounts";
 import "./style.css";
 
 type Protocol = {
@@ -65,28 +78,6 @@ type Protocol = {
   Port: number;
   Transport: string;
   Network: string;
-};
-type Account = {
-  ID: number;
-  Name: string;
-  Protocol: string;
-  AuthMode: string;
-  Login: string;
-  Note: string;
-  Enabled: boolean;
-  Expires: number;
-  Quota: number;
-  UploadMbps: number;
-  DownloadMbps: number;
-  MaxIPs: number;
-  MonthUp: number;
-  MonthDown: number;
-  Monthly: boolean;
-  Uploaded: number;
-  Downloaded: number;
-  LastSeen: number;
-  Connection: { State: "online" | "offline" | "unknown"; Since: number };
-  CreatedAt: string;
 };
 type Credential = {
   Filename: string;
@@ -201,9 +192,6 @@ function bytes(n: number) {
   }
   return `${Number(n.toFixed(i ? 2 : 0))} ${units[i]}`;
 }
-const used = (x: Account) =>
-  x.Monthly ? x.MonthUp + x.MonthDown : x.Uploaded + x.Downloaded;
-const exhausted = (x: Account) => x.Quota > 0 && used(x) >= x.Quota;
 function History({ account: x }: { account: Account }) {
   type Day = { Day: string; Up: number; Down: number };
   const [rows, setRows] = useState<Day[]>(),
@@ -285,6 +273,7 @@ function Traffic({ account: x }: { account: Account }) {
         ) : null}
       </td>
       <td className="traffic">
+        <b>{pending ? "—" : bytes(x.Uploaded + x.Downloaded)}</b>
         <span>
           <ArrowUp aria-label="上传" />
           {pending ? "—" : bytes(x.Uploaded)}
@@ -641,8 +630,7 @@ function Subscriptions({
   const accounts = data.Accounts.filter((x) =>
     data.Subscribable.includes(x.Protocol),
   );
-  const eligible = (x: Account) =>
-    x.Enabled && !exhausted(x) && (!x.Expires || x.Expires * 1000 > Date.now());
+  const eligible = (x: Account) => statusOf(x, Date.now()) === "已启用";
   function close() {
     show(undefined);
     setError("");
@@ -910,6 +898,8 @@ function App() {
     [filter, choose] = useState("全部协议"),
     [q, search] = useState(""),
     [selected, select] = useState(""),
+    [accountFilter, filterAccounts] = useState(""),
+    [order, setOrder] = useState(loadSort),
     [modal, popup] = useState<Popup>(),
     [loading, wait] = useState(false),
     [err, error] = useState(""),
@@ -927,6 +917,7 @@ function App() {
   function go(i: number, protocol = "") {
     setTab(i);
     select(protocol);
+    filterAccounts("");
     search("");
     setMenu(false);
     open();
@@ -1028,13 +1019,34 @@ function App() {
         .toLowerCase()
         .includes(q.toLowerCase().trim()),
   );
-  const rows = accounts.filter(
-    (x) =>
-      (!selected || x.Protocol === selected) &&
-      (x.Name + x.Login + x.Note)
-        .toLowerCase()
-        .includes(q.trim().toLowerCase()),
-  );
+  const now = today.getTime();
+  const names = new Map(list.map((p) => [p.ID, p.Name]));
+  function sortBy(field: Field) {
+    const next =
+      field === order.field ? { field, desc: !order.desc } : defaultSort(field);
+    setOrder(next);
+    try {
+      localStorage.setItem(sortKey, JSON.stringify(next));
+    } catch {
+      /* Sorting still works when storage is disabled. */
+    }
+  }
+  const Direction = order.desc ? ArrowDown : ArrowUp;
+  const rows =
+    tab !== 1
+      ? []
+      : accounts
+          .filter(
+            (x) =>
+              (!selected || x.Protocol === selected) &&
+              (!accountFilter ||
+                x.Connection.State === accountFilter ||
+                statusOf(x, now) === accountFilter) &&
+              (x.Name + x.Login + x.Note)
+                .toLowerCase()
+                .includes(q.trim().toLowerCase()),
+          )
+          .sort(compareAccounts(order, names, now));
   const { kind = "", p, a, cred } = modal || {};
   async function task(fn: () => Promise<void>) {
     wait(true);
@@ -1246,7 +1258,11 @@ function App() {
                 )}
               </div>
             )}
-            <div className="toolbar row">
+            <div
+              className={
+                tab === 1 ? "toolbar row account-toolbar" : "toolbar row"
+              }
+            >
               {tab === 0 ? (
                 <div className="filters">
                   {["全部协议", "已安装", "未安装"].map((x, i) => (
@@ -1261,17 +1277,60 @@ function App() {
                   ))}
                 </div>
               ) : tab === 1 ? (
-                <select
-                  value={selected}
-                  onChange={(e) => select(e.target.value)}
-                >
-                  <option value="">全部协议</option>
-                  {installed.map((p) => (
-                    <option key={p.ID} value={p.ID}>
-                      {p.Name}
-                    </option>
-                  ))}
-                </select>
+                <div className="account-controls">
+                  <select
+                    aria-label="筛选协议"
+                    value={selected}
+                    onChange={(e) => select(e.target.value)}
+                  >
+                    <option value="">全部协议</option>
+                    {installed.map((p) => (
+                      <option key={p.ID} value={p.ID}>
+                        {p.Name}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    aria-label="筛选状态"
+                    value={accountFilter}
+                    onChange={(e) => filterAccounts(e.target.value)}
+                  >
+                    <option value="">全部状态</option>
+                    <option value="online">在线 / 近期活跃</option>
+                    <option value="offline">离线</option>
+                    <option value="unknown">待采集</option>
+                    {["已启用", "已停用", "已过期", "配额已用尽"].map((s) => (
+                      <option key={s}>{s}</option>
+                    ))}
+                  </select>
+                  <div className="flex gap-1 items-center">
+                    <select
+                      aria-label="账号排序"
+                      value={order.field}
+                      onChange={(e) => sortBy(e.target.value as Field)}
+                    >
+                      {Object.entries(sortFields).map(([key, label]) => (
+                        <option key={key} value={key}>
+                          {label}
+                        </option>
+                      ))}
+                    </select>
+                    <Button
+                      variant="secondary"
+                      size="icon"
+                      className="shrink-0"
+                      title={
+                        order.desc
+                          ? "当前降序，切换为升序"
+                          : "当前升序，切换为降序"
+                      }
+                      aria-label={order.desc ? "切换为升序" : "切换为降序"}
+                      onClick={() => sortBy(order.field)}
+                    >
+                      <Direction />
+                    </Button>
+                  </div>
+                </div>
               ) : (
                 <span>最近 200 条操作记录</span>
               )}
@@ -1382,6 +1441,10 @@ function App() {
                       </b>
                     </span>
                     <span>
+                      本月用量{" "}
+                      <b>{bytes(rows.reduce((n, x) => n + monthly(x), 0))}</b>
+                    </span>
+                    <span>
                       累计上传{" "}
                       <b>{bytes(rows.reduce((n, x) => n + x.Uploaded, 0))}</b>
                     </span>
@@ -1404,32 +1467,58 @@ function App() {
                   <table>
                     <thead>
                       <tr>
-                        {[
-                          "账号名称",
-                          "协议",
-                          "账号状态",
-                          "连接状态",
-                          "累计上传 / 下载",
-                          "到期时间",
-                          "操作",
-                        ].map((s) => (
-                          <th key={s}>{s}</th>
-                        ))}
+                        {(
+                          [
+                            "name",
+                            "protocol",
+                            "status",
+                            "connection",
+                            "total",
+                            "expiry",
+                          ] as const
+                        ).map((field) => {
+                          const active = order.field === field;
+                          const Icon = active ? Direction : ArrowUpDown;
+                          return (
+                            <th
+                              key={field}
+                              aria-sort={
+                                active
+                                  ? order.desc
+                                    ? "descending"
+                                    : "ascending"
+                                  : undefined
+                              }
+                            >
+                              <button onClick={() => sortBy(field)}>
+                                {sortFields[field]}
+                                <Icon />
+                              </button>
+                            </th>
+                          );
+                        })}
+                        <th>操作</th>
                       </tr>
                     </thead>
                     <tbody>
                       {rows.map((x) => {
-                        const status = !x.Enabled
-                          ? "已停用"
-                          : x.Expires && x.Expires * 1000 < Date.now()
-                            ? "已过期"
-                            : exhausted(x)
-                              ? "配额已用尽"
-                              : "已启用";
+                        const status = statusOf(x, now);
                         return (
                           <tr key={x.ID}>
                             <td>
                               <strong>{x.Name}</strong>
+                              {order.field === "created" && (
+                                <small className="block">
+                                  创建于 {date(x.CreatedAt)}
+                                </small>
+                              )}
+                              {order.field === "last" && (
+                                <small className="block">
+                                  {x.LastSeen
+                                    ? `最近 ${date(x.LastSeen)}`
+                                    : "暂无活跃记录"}
+                                </small>
+                              )}
                               {x.Protocol === "openvpn" && (
                                 <small className="block">
                                   {x.AuthMode === "certificate"
@@ -1452,14 +1541,15 @@ function App() {
                               {x.Quota > 0 && (
                                 <small className="block">
                                   {x.Monthly ? "本月" : "累计"} {bytes(used(x))}{" "}
-                                  / {bytes(x.Quota)}
+                                  / {bytes(x.Quota)} ·{" "}
+                                  {Math.floor((used(x) / x.Quota) * 100)}%
                                 </small>
                               )}
                             </td>
                             <td>
                               <span className="flex items-center gap-2">
                                 <Logo id={x.Protocol} />
-                                {list.find((p) => p.ID === x.Protocol)?.Name}
+                                {names.get(x.Protocol)}
                               </span>
                             </td>
                             <td>

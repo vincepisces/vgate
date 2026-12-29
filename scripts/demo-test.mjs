@@ -1,4 +1,5 @@
 // Requires a fresh local VGATE_DEMO process. Never run actions against a real agent.
+import { testAccounts } from "./account-test.mjs";
 import { chromium } from "playwright-core";
 import assert from "node:assert/strict";
 const browser = await chromium.launch({ channel: "chrome", headless: true });
@@ -9,6 +10,7 @@ try {
   const first = await (await page.request.get(url + "api/overview")).json();
   assert.equal(first.Demo, true);
   assert.equal(first.Accounts.length, 0);
+  await testAccounts(browser, url, first);
   await page.clock.setFixedTime(new Date(2026, 11, 25, 12));
   await page.goto(url);
   await page.getByText("圣诞快乐").waitFor();
