@@ -213,6 +213,13 @@ func handle(q Request) Runtime {
 }
 func portAvailable(p Protocol) bool {
 	// WSS services reuse Nginx on 443 and bind only Unix sockets.
+	if p.ID == "ikev2" {
+		l, e := net.ListenPacket("udp4", ":4500")
+		if e != nil {
+			return false
+		}
+		defer l.Close()
+	}
 	addr := fmt.Sprintf(":%d", p.Port)
 	if strings.Contains(p.Transport, "UDP") {
 		l, e := net.ListenPacket("udp4", addr)
@@ -236,6 +243,8 @@ func run(id, op string) error {
 	cmd := exec.CommandContext(ctx, "/bin/bash", "-eu", "-o", "pipefail", "-c", driver, "vgate-driver", id, op)
 	if op == "upgrade" {
 		cmd.Stdin = strings.NewReader(network)
+	} else if op == "install" && id == "ikev2" {
+		cmd.Stdin = strings.NewReader(ikeConfig(nil))
 	} else if op == "install" && isSing(id) {
 		server, secret := sing("ss2022").Issue(), token(24)
 		data, err := sing(id).config(nil, server, secret)
@@ -290,6 +299,9 @@ func renderKeys(p Protocol, peers []Peer, server, secret string) (string, error)
 			fmt.Fprintf(&b, "%q: %q,\n", v.Name, v.Key)
 		}
 	}
+	if p.ID == "ikev2" {
+		return ikeConfig(peers), nil
+	}
 	if d, ok := p.Engine.(xray); ok {
 		return d.config(peers)
 	}
@@ -315,7 +327,7 @@ func apply(p Protocol, peers []Peer) error {
 	// If the new Xray config fails to start, a normal sync would skip the
 	// failed unit. Restore a previously running service, never a stopped one.
 	restore := "sync"
-	if (isXray(p.ID) || isSing(p.ID)) && state(p.ID).State == "running" {
+	if (isXray(p.ID) || isSing(p.ID) || p.ID == "ikev2") && state(p.ID).State == "running" {
 		restore = "restart"
 	}
 	if e = write(dir+"entries", data); e != nil {

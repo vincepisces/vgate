@@ -3,6 +3,7 @@
 set -euo pipefail
 id=$1; op=$2
 case "$id" in
+ ikev2) port=500; net=10.93.0.0/24;;
  wireguard) port=51820; dev=vgwg0; net=10.91.0.0/24;;
  openvpn) port=1194; dev=tunvg0; net=10.92.0.0/24;;
  mtproxy) port=8443;;
@@ -49,6 +50,17 @@ fi
 [[ $op != down || -f $wanfile ]] || exit 0
 read -r wan src < "$wanfile"; test -n "$wan"
 rule filter INPUT -p udp --dport "$port" -j ACCEPT
+if [[ $id == ikev2 ]]; then
+ rule filter INPUT -p udp --dport 4500 -j ACCEPT
+ rule filter INPUT -s "$net" -m policy --dir in --pol ipsec -j DROP
+ rule filter FORWARD -s "$net" -j DROP
+ rule filter FORWARD -d "$net" -j DROP
+ rule filter FORWARD -s "$net" -o "$wan" -m policy --dir in --pol ipsec -j ACCEPT
+ for blocked in 0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 127.0.0.0/8 169.254.0.0/16 172.16.0.0/12 192.168.0.0/16 224.0.0.0/3; do
+  rule filter FORWARD -s "$net" -d "$blocked" -j DROP
+ done
+ rule filter FORWARD -i "$wan" -d "$net" -m conntrack --ctstate ESTABLISHED,RELATED -m policy --dir out --pol ipsec -j ACCEPT
+else
 rule filter INPUT -i "$dev" -j DROP
 rule filter FORWARD -i "$dev" -j DROP
 rule filter FORWARD -i "$dev" -s "$net" -o "$wan" -j ACCEPT
@@ -56,6 +68,7 @@ for blocked in 0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 127.0.0.0/8 169.254.0.0/16 172
  rule filter FORWARD -i "$dev" -d "$blocked" -j DROP
 done
 rule filter FORWARD -i "$wan" -o "$dev" -d "$net" -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+fi
 if [[ $id == openvpn && -n $src ]]; then
  rule nat POSTROUTING -o "$wan" -s "$net" -j SNAT --to-source "$src"
 else
@@ -66,5 +79,5 @@ if [[ $op == up ]]; then
  if [[ $(cat /proc/sys/net/ipv4/ip_forward) == 0 ]]; then touch /run/vgate-forward-owned; sysctl -q -w net.ipv4.ip_forward=1; fi
 else
  unlink "$wanfile"
- if [[ -f /run/vgate-forward-owned && ! -e /run/vgate-wireguard.wan && ! -e /run/vgate-openvpn.wan ]]; then sysctl -q -w net.ipv4.ip_forward=0; unlink /run/vgate-forward-owned; fi
+ if [[ -f /run/vgate-forward-owned && ! -e /run/vgate-wireguard.wan && ! -e /run/vgate-openvpn.wan && ! -e /run/vgate-ikev2.wan ]]; then sysctl -q -w net.ipv4.ip_forward=0; unlink /run/vgate-forward-owned; fi
 fi

@@ -945,7 +945,8 @@ function App() {
     ["stopped", "running"].includes(services[x.ID].State),
   );
   const christmas = new Date().getMonth() === 11;
-  const ports = (p: Protocol) => `${p.Transport} ${p.Port}`;
+  const ports = (p: Protocol) =>
+    p.ID === "ikev2" ? "UDP 500 / 4500" : `${p.Transport} ${p.Port}`;
   const has = (p: Protocol) => installed.includes(p);
   const visible = list.filter(
     (p) =>

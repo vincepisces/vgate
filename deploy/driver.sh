@@ -3,7 +3,7 @@ set -euo pipefail
 umask 077
 id=$1; action=$2
 xray=0; sing=0
-case "$id" in wireguard|openvpn|mtproxy) ;; vless|vmess|trojan) xray=1;; ss|ss2022|hysteria2|tuic|anytls|socks5|http|https) sing=1;; *) exit 2;; esac
+case "$id" in wireguard|openvpn|mtproxy|ikev2) ;; vless|vmess|trojan) xray=1;; ss|ss2022|hysteria2|tuic|anytls|socks5|http|https) sing=1;; *) exit 2;; esac
 base=/etc/vgate/services; dir="$base/$id"; unit="vgate-$id.service"; file="/etc/systemd/system/$unit"
 export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l
 healthy(){
@@ -141,7 +141,7 @@ sync_files(){
       return 1
     fi
   fi;;
- vless|vmess|trojan|ss|ss2022|hysteria2|tuic|anytls|socks5|http|https)
+ ikev2|vless|vmess|trojan|ss|ss2022|hysteria2|tuic|anytls|socks5|http|https)
   # systemd reads the root-only entries file afresh on each start.
   if systemctl is-active --quiet "$unit"; then
     # Frequent account edits must not exhaust systemd's start limit.
@@ -159,9 +159,9 @@ case "$action" in
   exec 8>/run/vgate-install.lock; flock 8
   case "$id" in openvpn) upgrade_openvpn;; mtproxy) upgrade_proxy_metrics;; *) exit 2;; esac
   exit;;
- start) systemctl enable --now "$unit"; if [[ $id == openvpn || $xray == 1 || $sing == 1 ]]; then sleep 1; healthy; fi; exit;;
+ start) systemctl enable --now "$unit"; if [[ $id == openvpn || $id == ikev2 || $xray == 1 || $sing == 1 ]]; then sleep 1; healthy; fi; exit;;
  stop) systemctl disable --now "$unit"; exit;;
- restart) systemctl enable "$unit"; systemctl restart "$unit"; if [[ $id == openvpn || $xray == 1 || $sing == 1 ]]; then sleep 1; healthy; fi; exit;;
+ restart) systemctl enable "$unit"; systemctl restart "$unit"; if [[ $id == openvpn || $id == ikev2 || $xray == 1 || $sing == 1 ]]; then sleep 1; healthy; fi; exit;;
  remove)
   systemctl disable --now "$unit"
   unlink "$file"; systemctl daemon-reload; mv "$dir" "$dir.removed.$(date +%s%N)"; exit;;
@@ -178,6 +178,13 @@ if [[ -d $dir ]]; then
 fi
 install -d -m 0755 "$dir"; cd "$dir"; touch .vgate
 case "$id" in
+ ikev2)
+  if [[ -f $base/.ike-defaults ]]; then sha256sum --check --status "$base/.ike-defaults"; else [[ ! -e /etc/strongswan.conf && ! -e /etc/swanctl ]]; fi
+  [[ ! -e /run/charon.pid && ! -e /run/charon.vici && ! -e /etc/ipsec.conf ]] || { echo 'Existing IPsec configuration'; exit 1; }
+  [[ -z $(ip xfrm policy) ]]
+  [[ -z $(ip xfrm state) ]] || exit 1
+  pkgs=(strongswan-charon strongswan-swanctl libstrongswan-standard-plugins); subnet=10.93.0.0/24
+  cat >entries; test -s entries;;
  wireguard) pkgs=(wireguard-tools); ! ip link show vgwg0 2>/dev/null || exit 1; subnet=10.91.0.0/24;;
  openvpn) pkgs=(openvpn openssl); test -c /dev/net/tun; ! ip link show tunvg0 2>/dev/null || exit 1; subnet=10.92.0.0/24;;
  ss|ss2022|hysteria2|tuic|anytls|socks5|http|https)
@@ -211,6 +218,42 @@ ExecStopPost=+$base/network $id down
 UNIT
 fi
 case "$id" in
+ikev2)
+ sha256sum /etc/strongswan.conf /etc/swanctl/swanctl.conf >"$base/.ike-defaults"
+ # No distro starter is installed. Never load credentials into another daemon.
+ cat >strongswan.conf <<'SWAN'
+charon {
+ load = random nonce aes sha2 sha1 kdf hmac gcm openssl kernel-netlink socket-default vici attr
+ install_routes = no
+}
+swanctl {
+ load = random nonce aes sha2 sha1 kdf hmac openssl pem pkcs1 pkcs8 x509
+}
+SWAN
+ cat >load <<'LOAD'
+#!/bin/bash
+set -eu
+for i in {1..50}; do
+ if [[ -S /run/charon.vici ]]; then
+  exec /usr/sbin/swanctl --load-all --noprompt
+ fi
+ sleep .1
+done
+exit 1
+LOAD
+ chmod 700 load
+ cat >>service.tmp <<UNIT
+BindReadOnlyPaths=$dir/strongswan.conf:/etc/strongswan.conf
+BindReadOnlyPaths=$dir/entries:/etc/swanctl/swanctl.conf
+ExecStartPre=/usr/bin/test ! -e /run/charon.vici
+ExecStartPre=/usr/bin/test ! -e /run/charon.pid
+ExecStart=/usr/lib/ipsec/charon
+ExecStartPost=$dir/load
+Restart=on-failure
+RestartSec=5
+PrivateTmp=yes
+UNIT
+ ;;
 wireguard)
  wg genkey > private; wg pubkey <private >public
  cat >>service.tmp <<UNIT
@@ -326,7 +369,7 @@ NoNewPrivileges=yes
 UNIT
  ;;
 esac
-if (( ! xray && ! sing )); then : >entries; fi
+if [[ $id != ikev2 ]] && (( ! xray && ! sing )); then : >entries; fi
 echo '[]' >peers.json; sync_files
 install -m 0644 service.tmp "$file"; systemctl daemon-reload
 if ! systemctl enable --now "$unit" || ! sleep 2 || ! healthy; then

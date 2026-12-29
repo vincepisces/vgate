@@ -58,6 +58,8 @@ func traffic(id string) Runtime {
 	}
 	var rows map[string][]Reading
 	switch id {
+	case "ikev2":
+		rows, err = ikeTraffic(ctx)
 	case "openvpn":
 		raw, e := os.ReadFile("/run/vgate-openvpn.status")
 		if e != nil {

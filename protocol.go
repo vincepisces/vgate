@@ -53,6 +53,7 @@ var catalog = []Protocol{
 	{"socks5", "SOCKS5", "本机代理", "仅监听本机回环地址，需用户名和密码。", "TCP/UDP", 1080, "", sing("socks5")},
 	{"http", "HTTP Proxy", "本机代理", "仅监听本机回环地址，不在公网发送明文凭据。", "TCP", 8081, "", sing("http")},
 	{"https", "HTTPS Proxy", "sing-box 代理", "TLS 加密的 HTTP 代理，使用用户名和密码。", "TCP", 8447, "", sing("https")},
+	{"ikev2", "IKEv2/IPsec", "VPN 隧道", "strongSwan 独立身份与预共享密钥，使用 UDP 500 和 4500。", "UDP", 500, "10.93.0.0/24", ikev2{}},
 }
 
 func find(id string) *Protocol {
