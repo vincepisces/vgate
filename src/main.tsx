@@ -1520,9 +1520,13 @@ function App() {
                   {d.Demo
                     ? "本地模拟操作，不会修改服务器。"
                     : kind === "install"
-                      ? xrayIcons[p.ID]
-                        ? "将从 GitHub 下载并校验 Xray-core。服务通过站点的 HTTPS 443 端口接入，不新增公网端口。请确保域名证书有效并支持 WebSocket。"
-                        : `将安装依赖并启动服务，放行 ${ports(p)} 端口。${p.Network ? `启用 IPv4 转发与 NAT，使用网段 ${p.Network}。` : ""}请确认云防火墙允许该端口。`
+                      ? p.Kind === "本机代理"
+                        ? `将校验并安装 sing-box。仅监听 127.0.0.1:${p.Port}，不开放公网端口。`
+                        : p.Kind === "sing-box 代理"
+                          ? `将校验并安装 sing-box，放行 ${ports(p)}。TLS 服务读取站点证书，续签后请重启对应服务。`
+                          : xrayIcons[p.ID]
+                            ? "将从 GitHub 下载并校验 Xray-core。服务通过站点的 HTTPS 443 端口接入，不新增公网端口。请确保域名证书有效并支持 WebSocket。"
+                            : `将安装依赖并启动服务，放行 ${ports(p)} 端口。${p.Network ? `启用 IPv4 转发与 NAT，使用网段 ${p.Network}。` : ""}请确认云防火墙允许该端口。`
                       : kind === "remove"
                         ? "移除托管服务和网络规则，保留系统依赖与配置归档。"
                         : "操作可能中断现有连接。"}
@@ -1553,7 +1557,7 @@ function App() {
               cred ? (
                 <>
                   <p>{a?.Name} · 仅向账号本人提供以下内容</p>
-                  {a && xrayIcons[a.Protocol] && (
+                  {a && d.Subscribable.includes(a.Protocol) && (
                     <div className="info">
                       在支持 {list.find((x) => x.ID === a.Protocol)?.Name}{" "}
                       的客户端中扫码或复制链接导入。使用 WebSocket +

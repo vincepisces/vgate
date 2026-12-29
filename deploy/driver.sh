@@ -2,8 +2,8 @@
 set -euo pipefail
 umask 077
 id=$1; action=$2
-xray=0
-case "$id" in wireguard|openvpn|mtproxy) ;; vless|vmess|trojan) xray=1;; *) exit 2;; esac
+xray=0; sing=0
+case "$id" in wireguard|openvpn|mtproxy) ;; vless|vmess|trojan) xray=1;; ss|ss2022|hysteria2|tuic|anytls|socks5|http|https) sing=1;; *) exit 2;; esac
 base=/etc/vgate/services; dir="$base/$id"; unit="vgate-$id.service"; file="/etc/systemd/system/$unit"
 export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l
 healthy(){
@@ -141,7 +141,7 @@ sync_files(){
       return 1
     fi
   fi;;
- vless|vmess|trojan)
+ vless|vmess|trojan|ss|ss2022|hysteria2|tuic|anytls|socks5|http|https)
   # systemd reads the root-only entries file afresh on each start.
   if systemctl is-active --quiet "$unit"; then
     # Frequent account edits must not exhaust systemd's start limit.
@@ -159,9 +159,9 @@ case "$action" in
   exec 8>/run/vgate-install.lock; flock 8
   case "$id" in openvpn) upgrade_openvpn;; mtproxy) upgrade_proxy_metrics;; *) exit 2;; esac
   exit;;
- start) systemctl enable --now "$unit"; if [[ $id == openvpn || $xray == 1 ]]; then sleep 1; healthy; fi; exit;;
+ start) systemctl enable --now "$unit"; if [[ $id == openvpn || $xray == 1 || $sing == 1 ]]; then sleep 1; healthy; fi; exit;;
  stop) systemctl disable --now "$unit"; exit;;
- restart) systemctl enable "$unit"; systemctl restart "$unit"; if [[ $id == openvpn || $xray == 1 ]]; then sleep 1; healthy; fi; exit;;
+ restart) systemctl enable "$unit"; systemctl restart "$unit"; if [[ $id == openvpn || $xray == 1 || $sing == 1 ]]; then sleep 1; healthy; fi; exit;;
  remove)
   systemctl disable --now "$unit"
   unlink "$file"; systemctl daemon-reload; mv "$dir" "$dir.removed.$(date +%s%N)"; exit;;
@@ -180,6 +180,11 @@ install -d -m 0755 "$dir"; cd "$dir"; touch .vgate
 case "$id" in
  wireguard) pkgs=(wireguard-tools); ! ip link show vgwg0 2>/dev/null || exit 1; subnet=10.91.0.0/24;;
  openvpn) pkgs=(openvpn openssl); test -c /dev/net/tun; ! ip link show tunvg0 2>/dev/null || exit 1; subnet=10.92.0.0/24;;
+ ss|ss2022|hysteria2|tuic|anytls|socks5|http|https)
+  pkgs=(curl ca-certificates)
+  IFS= read -r server; IFS= read -r controller
+  printf '%s\n' "$server" >public; printf '%s\n' "$controller" >controller
+  cat >entries; test -s entries;;
  vless|vmess|trojan) pkgs=(curl ca-certificates unzip); cat >entries; test -s entries;;
  mtproxy) [[ -z $(ss -Hlnt 'sport = :18787') ]] || { echo "MTProxy local metrics port in use"; exit 1; }; pkgs=(python3 python3-cryptography curl ca-certificates);;
 esac
@@ -277,6 +282,34 @@ ProtectSystem=strict
 ProtectHome=yes
 UNIT
  ;;
+ss|ss2022|hysteria2|tuic|anytls|socks5|http|https)
+ curl --proto '=https' --proto-redir '=https' --max-time 180 --retry 1 -fsSL https://github.com/SagerNet/sing-box/releases/download/v1.14.12/sing-box-1.14.12-linux-amd64.tar.gz -o sb.tgz
+ echo '46c37c49897680f296d2af2b142ddc02fce6f9db139ffbf51b61389f6c22be2a  sb.tgz' | sha256sum -c -
+ tar -xzf sb.tgz --strip-components=1 sing-box-1.14.12-linux-amd64/sing-box
+ chmod 755 sing-box; rm sb.tgz
+ case "$id" in
+  hysteria2|tuic|anytls|https)
+   host=$(cat /etc/vgate/managed)
+   [[ $host =~ ^[a-z0-9][a-z0-9.-]+[a-z0-9]$ ]]
+   cert=/www/server/panel/vhost/cert/$host
+   test -s "$cert/fullchain.pem"; test -s "$cert/privkey.pem"
+   printf 'LoadCredential=cert.pem:%s/fullchain.pem\nLoadCredential=key.pem:%s/privkey.pem\n' "$cert" "$cert" >>service.tmp;;
+ esac
+ cat >>service.tmp <<UNIT
+DynamicUser=yes
+LoadCredential=config.json:$dir/entries
+ExecStartPre=$dir/sing-box check -c %d/config.json
+ExecStart=$dir/sing-box run -c %d/config.json
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+StandardOutput=null
+StandardError=null
+UNIT
+ ;;
 mtproxy)
  getent passwd vgate-mtp >/dev/null || useradd -r -U -s /usr/sbin/nologin vgate-mtp
  curl --max-time 60 --retry 2 -fsSL https://raw.githubusercontent.com/alexbers/mtprotoproxy/bd5b03cd998eee5e916c5fcea8519d6d2c331d4d/mtprotoproxy.py -o proxy.py
@@ -293,7 +326,7 @@ NoNewPrivileges=yes
 UNIT
  ;;
 esac
-if (( ! xray )); then : >entries; fi
+if (( ! xray && ! sing )); then : >entries; fi
 echo '[]' >peers.json; sync_files
 install -m 0644 service.tmp "$file"; systemctl daemon-reload
 if ! systemctl enable --now "$unit" || ! sleep 2 || ! healthy; then

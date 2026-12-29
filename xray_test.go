@@ -12,6 +12,21 @@ import (
 
 func profileText(t *testing.T, id, content string) string {
 	t.Helper()
+	if id == "ss" || id == "ss2022" || id == "tuic" {
+		u, e := url.Parse(content)
+		if e != nil || u.User == nil {
+			t.Fatal("invalid URI")
+		}
+		if id == "ss" {
+			b, e := base64.RawURLEncoding.DecodeString(u.User.Username())
+			if e != nil {
+				t.Fatal(e)
+			}
+			return string(b) + "@" + u.Host
+		}
+		pw, _ := u.User.Password()
+		return u.User.Username() + ":" + pw + "@" + u.Host
+	}
 	if id != "vmess" {
 		return content
 	}

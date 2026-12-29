@@ -24,7 +24,7 @@ type liveSnapshot struct {
 type counter struct{ Up, Down int64 }
 
 func (a *App) identity(x Account) string {
-	if x.Protocol == "mtproxy" || isXray(x.Protocol) {
+	if x.Protocol == "mtproxy" || isXray(x.Protocol) || isSing(x.Protocol) {
 		return x.Name
 	}
 	if x.Protocol == "openvpn" && x.AuthMode != certificateMode {
@@ -161,7 +161,7 @@ func (a *App) record(id string, traffic *Traffic, now time.Time) error {
 			if traffic != nil && active(before) {
 				key := a.identity(x)
 				rows := traffic.Rows[key]
-				if key != "" && (len(rows) > 0 || id == "openvpn" || isXray(id)) {
+				if key != "" && (len(rows) > 0 || id == "openvpn" || isXray(id) || isSing(id)) {
 					conn, e := x.accumulate(traffic.Generation, rows, now.Unix())
 					if e != nil {
 						return e

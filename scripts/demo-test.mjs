@@ -20,7 +20,11 @@ try {
     await dialog.waitFor({ state: "hidden" });
   };
   for (const p of first.Catalog) {
-    const card = page.locator("article").filter({ hasText: p.Name });
+    const card = page
+      .locator("article")
+      .filter({
+        has: page.getByRole("heading", { name: p.Name, exact: true }),
+      });
     await click("安装", card);
     await confirm("安装");
     await click("账号", card);
@@ -45,7 +49,7 @@ try {
     await dialog.locator("textarea").waitFor();
     const content = await dialog.locator("textarea").inputValue();
     const qr = dialog.locator("details svg");
-    if (["vless", "vmess", "trojan"].includes(p.ID)) {
+    if (first.Subscribable.includes(p.ID)) {
       assert.equal(await qr.isVisible(), false);
       await dialog.getByText("扫码导入", { exact: true }).click();
       await qr.waitFor({ state: "visible" });
@@ -61,7 +65,10 @@ try {
       );
       assert.equal(node.add, "localhost");
       assert.equal(node.path, "/vgate-ws/vmess");
-    } else assert.ok(content.includes("localhost"));
+    } else
+      assert.ok(
+        content.includes(p.Kind === "本机代理" ? "127.0.0.1" : "localhost"),
+      );
     if (p.ID === "vless" || p.ID === "trojan") {
       const node = new URL(content);
       assert.equal(node.protocol, `${p.ID}:`);
@@ -103,6 +110,29 @@ try {
       await click("保存修改");
       await page.getByText("证书免密", { exact: true }).waitFor();
     } else await click("关闭", dialog);
+    if (p.ID === "vless") {
+      await click("订阅中心");
+      await click("创建订阅");
+      await dialog.locator("[name=Name]").fill("demo-sub");
+      await dialog.locator("[name=Account]").check();
+      await click("创建订阅", dialog);
+      await click("订阅链接");
+      for (const format of ["auto", "clash", "sing-box", "base64", "uri"]) {
+        await dialog.locator("select").selectOption(format);
+        const link = await dialog.locator("textarea").inputValue();
+        assert.ok(link.startsWith(url + "sub/"));
+        const res = await page.request.get(link);
+        assert.equal(res.status(), 200);
+        if (format === "sing-box")
+          assert.equal((await res.json()).outbounds[1].type, "vless");
+      }
+      await click("关闭", dialog);
+      await click("管理订阅");
+      page.once("dialog", (d) => d.accept());
+      await click("删除订阅", dialog);
+      await dialog.waitFor({ state: "hidden" });
+      await click("账号管理");
+    }
     await click("更多操作");
     await dialog.locator("[name=Note]").fill("test");
     await click("保存修改");

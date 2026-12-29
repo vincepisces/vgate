@@ -60,6 +60,9 @@ func (s *simulator) Call(q Request) Runtime {
 	if v == "" {
 		v = "absent"
 	}
+	if q.ID == "ss2022" {
+		return Runtime{State: v, Public: "AAAAAAAAAAAAAAAAAAAAAA=="}
+	}
 	return Runtime{State: v, Public: "DEMO-ONLY"}
 }
 
@@ -233,6 +236,13 @@ func run(id, op string) error {
 	cmd := exec.CommandContext(ctx, "/bin/bash", "-eu", "-o", "pipefail", "-c", driver, "vgate-driver", id, op)
 	if op == "upgrade" {
 		cmd.Stdin = strings.NewReader(network)
+	} else if op == "install" && isSing(id) {
+		server, secret := sing("ss2022").Issue(), token(24)
+		data, err := sing(id).config(nil, server, secret)
+		if err != nil {
+			return err
+		}
+		cmd.Stdin = strings.NewReader(server + "\n" + secret + "\n" + data)
 	} else if op == "install" && isXray(id) {
 		data, err := xray(id).config(nil)
 		if err != nil {
@@ -249,6 +259,12 @@ func run(id, op string) error {
 	return nil
 }
 func render(p Protocol, peers []Peer) (string, error) {
+	if isSing(p.ID) {
+		return renderKeys(p, peers, read(base+p.ID+"/public"), read(base+p.ID+"/controller"))
+	}
+	return renderKeys(p, peers, "", "")
+}
+func renderKeys(p Protocol, peers []Peer, server, secret string) (string, error) {
 	if len(peers) > 253 {
 		return "", errors.New("超出账号上限")
 	}
@@ -277,6 +293,9 @@ func render(p Protocol, peers []Peer) (string, error) {
 	if d, ok := p.Engine.(xray); ok {
 		return d.config(peers)
 	}
+	if d, ok := p.Engine.(sing); ok {
+		return d.config(peers, server, secret)
+	}
 	return b.String(), nil
 }
 func apply(p Protocol, peers []Peer) error {
@@ -296,7 +315,7 @@ func apply(p Protocol, peers []Peer) error {
 	// If the new Xray config fails to start, a normal sync would skip the
 	// failed unit. Restore a previously running service, never a stopped one.
 	restore := "sync"
-	if isXray(p.ID) && state(p.ID).State == "running" {
+	if (isXray(p.ID) || isSing(p.ID)) && state(p.ID).State == "running" {
 		restore = "restart"
 	}
 	if e = write(dir+"entries", data); e != nil {

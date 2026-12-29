@@ -80,6 +80,10 @@ func traffic(id string) Runtime {
 		}
 		rows, err = proxyTraffic(ctx)
 	default:
+		if isSing(id) {
+			rows, err = sing(id).traffic(ctx)
+			break
+		}
 		if !isXray(id) {
 			return bad
 		}

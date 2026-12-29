@@ -19,9 +19,10 @@ func TestDrivers(t *testing.T) {
 			a := Account{Name: "office-01", Protocol: p.ID, Slot: 2, Enabled: true}
 			s := p.Engine.Issue()
 			peer := p.Engine.Entry(a, s)
-			line, err := render(p, []Peer{peer})
-			content := p.Engine.Export(a, s, "panel.example.org", Runtime{Public: "server", TLSCrypt: demoTLSCrypt()}).Content
-			if err != nil || line == "" || !strings.Contains(profileText(t, p.ID, content), "panel.example.org") {
+			server, controller := sing("ss2022").Issue(), token(24)
+			line, err := renderKeys(p, []Peer{peer}, server, controller)
+			content := p.Engine.Export(a, s, "panel.example.org", Runtime{Public: server, TLSCrypt: demoTLSCrypt()}).Content
+			if err != nil || line == "" || !strings.Contains(profileText(t, p.ID, content), map[bool]string{true: "127.0.0.1", false: "panel.example.org"}[sing(p.ID).local()]) {
 				t.Fatal("invalid configuration")
 			}
 			if (p.ID == "wireguard" || p.ID == "openvpn") && strings.Contains(line, s) {
@@ -32,7 +33,7 @@ func TestDrivers(t *testing.T) {
 			bad := peer
 			bad.Key += "\n"
 			for _, v := range [][]Peer{{invalid}, {bad}, {peer, peer}} {
-				if _, err := render(p, v); err == nil {
+				if _, err := renderKeys(p, v, server, controller); err == nil {
 					t.Fatal("accepted malformed peer set")
 				}
 			}
@@ -64,7 +65,7 @@ func (f *fakeAgent) Call(q Request) Runtime {
 		}
 		f.peers = q.Peers
 	}
-	return Runtime{State: "running", Public: "demo", TLSCrypt: "never-expose", Client: "never-expose"}
+	return Runtime{State: "running", Public: "AAAAAAAAAAAAAAAAAAAAAA==", TLSCrypt: "never-expose", Client: "never-expose"}
 }
 
 func TestPanel(t *testing.T) {

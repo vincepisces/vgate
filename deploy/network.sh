@@ -6,6 +6,13 @@ case "$id" in
  wireguard) port=51820; dev=vgwg0; net=10.91.0.0/24;;
  openvpn) port=1194; dev=tunvg0; net=10.92.0.0/24;;
  mtproxy) port=8443;;
+ ss) port=8388;;
+ ss2022) port=8389;;
+ hysteria2) port=8444;;
+ tuic) port=8445;;
+ anytls) port=8446;;
+ https) port=8447;;
+ socks5|http) exit 0;;
  *) exit 2;;
 esac
 exec 9>/run/vgate-network.lock; flock 9
@@ -18,7 +25,11 @@ rule(){
  elif [[ $op == up ]]; then iptables -w -t "$table" -I "$chain" 1 "${args[@]}"; fi
 }
 if [[ $id == openvpn ]]; then rm -f /run/vgate-openvpn.status; fi
-if [[ $id == mtproxy ]]; then rule filter INPUT -p tcp --dport "$port" -j ACCEPT; exit; fi
+case "$id" in
+ mtproxy|anytls|https) rule filter INPUT -p tcp --dport "$port" -j ACCEPT; exit;;
+ hysteria2|tuic) rule filter INPUT -p udp --dport "$port" -j ACCEPT; exit;;
+ ss|ss2022) rule filter INPUT -p tcp --dport "$port" -j ACCEPT; rule filter INPUT -p udp --dport "$port" -j ACCEPT; exit;;
+esac
 wanfile=/run/vgate-"$id".wan
 if [[ $op == up ]]; then
  if [[ $id == openvpn ]]; then

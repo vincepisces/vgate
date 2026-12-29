@@ -45,6 +45,14 @@ var catalog = []Protocol{
 	{"vless", "VLESS", "Xray 代理", "使用 UUID 认证，支持 WebSocket + TLS。", "WSS", 443, "", xray("vless")},
 	{"vmess", "VMess", "Xray 代理", "兼容 V2Ray 客户端，使用 VMess AEAD。", "WSS", 443, "", xray("vmess")},
 	{"trojan", "Trojan", "Xray 代理", "使用独立随机密码，支持 WebSocket + TLS。", "WSS", 443, "", xray("trojan")},
+	{"ss", "Shadowsocks", "sing-box 代理", "传统 AEAD · AES-256-GCM，多用户独立密码。", "TCP/UDP", 8388, "", sing("ss")},
+	{"ss2022", "SS2022", "sing-box 代理", "BLAKE3 + AES-128-GCM，独立用户密钥。", "TCP/UDP", 8389, "", sing("ss2022")},
+	{"hysteria2", "Hysteria 2", "sing-box 代理", "基于 QUIC，使用 TLS 证书和独立密码。", "UDP", 8444, "", sing("hysteria2")},
+	{"tuic", "TUIC v5", "sing-box 代理", "基于 QUIC，使用 UUID 与密码双重认证。", "UDP", 8445, "", sing("tuic")},
+	{"anytls", "AnyTLS", "sing-box 代理", "使用 TLS 和独立密码，支持连接复用。", "TCP", 8446, "", sing("anytls")},
+	{"socks5", "SOCKS5", "本机代理", "仅监听本机回环地址，需用户名和密码。", "TCP/UDP", 1080, "", sing("socks5")},
+	{"http", "HTTP Proxy", "本机代理", "仅监听本机回环地址，不在公网发送明文凭据。", "TCP", 8081, "", sing("http")},
+	{"https", "HTTPS Proxy", "sing-box 代理", "TLS 加密的 HTTP 代理，使用用户名和密码。", "TCP", 8447, "", sing("https")},
 }
 
 func find(id string) *Protocol {

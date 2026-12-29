@@ -22,7 +22,7 @@ type Subscription struct {
 	Secret   []byte `json:"-"`
 }
 
-func subscribable(id string) bool { return isXray(id) }
+func subscribable(id string) bool { return isXray(id) || (isSing(id) && !sing(id).local()) }
 func (a *App) subscription(c *gin.Context) {
 	op := c.Param("action")
 	label := map[string]string{"create": "创建订阅", "edit": "编辑订阅", "link": "查看订阅链接", "reset": "重置订阅链接", "toggle": "切换订阅状态", "delete": "删除订阅"}[op]
@@ -90,11 +90,14 @@ func (a *App) subscription(c *gin.Context) {
 
 type node map[string]any
 
-func proxyNode(x Account, key, host string) (node, node, string) {
+func proxyNode(x Account, key, host, server string) (node, node, string) {
 	p := find(x.Protocol)
 	name := p.Name + " / " + x.Name
 	clash := node{"name": name, "type": p.ID, "server": host, "port": p.Port}
 	box := node{"tag": name, "type": p.ID, "server": host, "server_port": p.Port}
+	if d, ok := p.Engine.(sing); ok {
+		return d.nodes(x, key, host, server, clash, box)
+	}
 	path := xray(p.ID).path()
 	clash["network"] = "ws"
 	clash["ws-opts"] = node{"path": path, "headers": node{"Host": host}}
@@ -157,7 +160,11 @@ func (a *App) subscribe(c *gin.Context) {
 			c.Status(500)
 			return
 		}
-		proxy, outbound, link := proxyNode(x, key, a.host)
+		server := ""
+		if x.Protocol == "ss2022" {
+			server = a.engine.Call(Request{ID: x.Protocol, Action: "status"}).Public
+		}
+		proxy, outbound, link := proxyNode(x, key, a.host, server)
 		if link == "" {
 			c.Status(500)
 			return
