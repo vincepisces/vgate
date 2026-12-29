@@ -358,17 +358,29 @@ article {
 .mtproxy {
   background: #e3f5ff;
 }
+.ss,
+.ss2022,
 .vless {
   background: #e4f7f2;
   color: #008b77;
 }
+.anytls,
+.ikev2,
 .vmess {
   background: #eeebff;
   color: #7353d9;
 }
+.hysteria2,
+.tuic,
 .trojan {
   background: #e6efff;
   color: #316be8;
+}
+.socks5,
+.http,
+.https {
+  background: #e7f4fa;
+  color: #146c94;
 }
 .top h2 {
   font-size: 19px;

@@ -54,3 +54,20 @@ func TestQuotaAndBatch(t *testing.T) {
 		t.Fatal("totals lost")
 	}
 }
+
+func TestDiscardSampleAfterReset(t *testing.T) {
+	a, call := testAPI(t)
+	args := Account{Protocol: "ss", Name: "office"}
+	call("/api/accounts/create", args, 200, "")
+	old := a.revisions["ss"]
+	args.ID = 1
+	call("/api/accounts/reset", args, 200, "")
+	traffic := &Traffic{"old", map[string][]Reading{"office": {{Session: "ended", Up: 42}}}}
+	if e := a.record("ss", traffic, time.Now(), old); e != nil {
+		t.Fatal(e)
+	}
+	var x Account
+	if a.db.First(&x, 1).Error != nil || x.Uploaded != 0 {
+		t.Fatal("stale sample recorded")
+	}
+}

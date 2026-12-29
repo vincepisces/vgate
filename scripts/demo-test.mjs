@@ -19,6 +19,21 @@ try {
     await click("确认" + label, dialog);
     await dialog.waitFor({ state: "hidden" });
   };
+  const desktop = page.viewportSize();
+  for (const width of [375, 768]) {
+    await page.setViewportSize({ width, height: 812 });
+    for (const name of ["账号管理", "订阅中心", "协议中心"]) {
+      await click(name, page.locator("nav"));
+      assert.equal(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth <= window.innerWidth,
+        ),
+        true,
+        `${name} overflows at ${width}`,
+      );
+    }
+  }
+  await page.setViewportSize(desktop);
   for (const p of first.Catalog) {
     const card = page.locator("article").filter({
       has: page.getByRole("heading", { name: p.Name, exact: true }),

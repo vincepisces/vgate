@@ -1,5 +1,12 @@
 # 更新记录
 
+## v0.6.0
+
+- 增加 Shadowsocks、SS2022、Hysteria 2、TUIC v5、AnyTLS、SOCKS5、HTTP/HTTPS Proxy 和 IKEv2/IPsec。明文代理仅限本机。更新面板不会自动安装新服务。
+- 增加可重置、停用和设置有效期的多账号订阅，支持二维码、自动识别、Clash/Mihomo YAML、sing-box JSON、Base64 和 URI 列表。更新需同步部署 `/sub/` 的 Nginx 扩展。
+- 新增批量创建、累计或月度配额、日/月用量统计、WireGuard 上下行限速及公网 sing-box 来源 IP 并发限制。统计和配额以采样为准，默认不设限制。
+- 升级前备份数据、密钥、托管配置与站点扩展。升级将迁移 SQLite 并重启面板和 agent，需重新登录。
+
 ## v0.5.0
 
 - 增加 VLESS、VMess、Trojan 独立服务、账号管理、客户端分享链接、本地二维码和流量统计。通过 WebSocket + TLS 共用站点 443 端口，需同步部署 Nginx 扩展。

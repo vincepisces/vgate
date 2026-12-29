@@ -11,6 +11,7 @@ import (
 func TestSingConfigurations(t *testing.T) {
 	dir := os.Getenv("VGATE_FIXTURES")
 	var outbounds []node
+	var tags []string
 	for _, p := range catalog {
 		if !subscribable(p.ID) && !isSing(p.ID) {
 			continue
@@ -24,6 +25,7 @@ func TestSingConfigurations(t *testing.T) {
 		}
 		if subscribable(p.ID) {
 			outbounds = append(outbounds, out)
+			tags = append(tags, out["tag"].(string))
 		}
 		d, ok := p.Engine.(sing)
 		if !ok {
@@ -59,7 +61,7 @@ func TestSingConfigurations(t *testing.T) {
 		}
 	}
 	if dir != "" {
-		b, _ := json.Marshal(node{"outbounds": outbounds})
+		b, _ := json.Marshal(node{"outbounds": append([]node{{"type": "selector", "tag": "VGATE", "outbounds": tags}}, outbounds...), "route": node{"final": "VGATE"}})
 		if e := os.WriteFile(filepath.Join(dir, "all.json"), b, 0600); e != nil {
 			t.Fatal(e)
 		}

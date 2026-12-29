@@ -97,3 +97,41 @@ func TestSubscriptions(t *testing.T) {
 	post("delete", 200)
 	post("link", 409)
 }
+
+func TestAllSubscriptionNodes(t *testing.T) {
+	_, call := testAPI(t)
+	s := Subscription{Name: "All public nodes"}
+	for _, p := range catalog {
+		if !subscribable(p.ID) {
+			continue
+		}
+		call("/api/accounts/create", Account{Protocol: p.ID, Name: "shared-name"}, 200, "")
+		s.Accounts = append(s.Accounts, uint(len(s.Accounts)+1))
+	}
+	call("/api/subscriptions/create", s, 200, "")
+	var result struct{ Path string }
+	if json.Unmarshal(call("/api/subscriptions/link", Subscription{ID: 1}, 200, "").Body.Bytes(), &result) != nil {
+		t.Fatal("link")
+	}
+	var doc struct {
+		Proxies []node `yaml:"proxies"`
+	}
+	if yaml.Unmarshal(call(result.Path, nil, 200, "Clash").Body.Bytes(), &doc) != nil || len(doc.Proxies) != 9 {
+		t.Fatal("expected nine nodes")
+	}
+	var box struct{ Outbounds []node }
+	if json.Unmarshal(call(result.Path, nil, 200, "sing-box").Body.Bytes(), &box) != nil || len(box.Outbounds) != 10 {
+		t.Fatal("selector or node missing")
+	}
+	unique := map[string]bool{}
+	for i, p := range doc.Proxies {
+		name := p["name"].(string)
+		if unique[name] || name != box.Outbounds[i+1]["tag"] {
+			t.Fatal("conflicting labels")
+		}
+		unique[name] = true
+		if p["type"] == "http" && (p["username"] != "shared-name" || p["tls"] != true) {
+			t.Fatal("HTTPS identity")
+		}
+	}
+}

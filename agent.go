@@ -218,6 +218,13 @@ func handle(q Request) Runtime {
 }
 func portAvailable(p Protocol) bool {
 	// WSS services reuse Nginx on 443 and bind only Unix sockets.
+	if isSing(p.ID) {
+		l, e := net.Listen("tcp4", sing(p.ID).controller())
+		if e != nil {
+			return false
+		}
+		l.Close()
+	}
 	if p.ID == "ikev2" {
 		l, e := net.ListenPacket("udp4", ":4500")
 		if e != nil {

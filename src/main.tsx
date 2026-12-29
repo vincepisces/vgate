@@ -42,6 +42,15 @@ import {
   PackageCheck,
   ArrowUpRight,
   Layers3,
+  Send,
+  SendHorizontal,
+  Waves,
+  Zap,
+  Fingerprint,
+  Cable,
+  Globe,
+  GlobeLock,
+  ShieldHalf,
 } from "lucide-react";
 import { Network } from "./Network";
 import { Modal, Button } from "./ui";
@@ -151,9 +160,21 @@ const xrayIcons: Record<string, typeof Boxes> = {
   vmess: Waypoints,
   trojan: ShieldEllipsis,
 };
+const serviceIcons: Record<string, typeof Boxes> = {
+  ...xrayIcons,
+  ss: Send,
+  ss2022: SendHorizontal,
+  hysteria2: Waves,
+  tuic: Zap,
+  anytls: Fingerprint,
+  socks5: Cable,
+  http: Globe,
+  https: GlobeLock,
+  ikev2: ShieldHalf,
+};
 function Logo({ id }: { id: string }) {
   const icon = logos[id];
-  const Symbol = xrayIcons[id] || Boxes;
+  const Symbol = serviceIcons[id] || Boxes;
   return (
     <span className={"protocol-logo " + id}>
       {icon ? (
@@ -985,7 +1006,18 @@ function App() {
     (p) =>
       (filter === "全部协议" ||
         (filter === "已安装" ? has(p) : services[p.ID].State === "absent")) &&
-      (p.Name + p.Kind + p.Description + (xrayIcons[p.ID] ? " v2ray vray" : ""))
+      (
+        p.Name +
+        " " +
+        p.ID +
+        " " +
+        ports(p) +
+        " " +
+        p.Kind +
+        " " +
+        p.Description +
+        (xrayIcons[p.ID] ? " v2ray vray" : "")
+      )
         .toLowerCase()
         .includes(q.toLowerCase().trim()),
   );
