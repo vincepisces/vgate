@@ -124,3 +124,13 @@ export function compareAccounts(
     );
   };
 }
+
+export function bytes(n: number) {
+  const units = ["B", "KB", "MB", "GB", "TB", "PB"];
+  let i = 0;
+  while (n >= 1024 && i < units.length - 1) {
+    n /= 1024;
+    i++;
+  }
+  return `${Number(n.toFixed(i ? 2 : 0))} ${units[i]}`;
+}

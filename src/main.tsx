@@ -67,7 +67,10 @@ import {
   statusOf,
   used,
   monthly,
+  bytes,
 } from "./accounts";
+import { api } from "./api";
+import { Usage } from "./Usage";
 import "./style.css";
 
 type Protocol = {
@@ -183,68 +186,7 @@ const date = (v: number | string) =>
   new Date(typeof v === "number" ? v * 1000 : v)
     .toLocaleString("sv-SE")
     .slice(0, 16);
-function bytes(n: number) {
-  const units = ["B", "KB", "MB", "GB", "TB", "PB"];
-  let i = 0;
-  while (n >= 1024 && i < units.length - 1) {
-    n /= 1024;
-    i++;
-  }
-  return `${Number(n.toFixed(i ? 2 : 0))} ${units[i]}`;
-}
-function History({ account: x }: { account: Account }) {
-  type Day = { Day: string; Up: number; Down: number };
-  const [rows, setRows] = useState<Day[]>(),
-    [monthly, setMonthly] = useState(false),
-    [error, setError] = useState("");
-  useEffect(() => {
-    api("usage/" + x.ID)
-      .then(setRows)
-      .catch((e) => setError(e.message));
-  }, [x.ID]);
-  const buckets = new Map<string, Day>();
-  for (const row of rows || []) {
-    const Day = row.Day.slice(0, monthly ? 7 : 10);
-    const b = buckets.get(Day) || { Day, Up: 0, Down: 0 };
-    b.Up += row.Up;
-    b.Down += row.Down;
-    buckets.set(Day, b);
-  }
-  return (
-    <details>
-      <summary className="cursor-pointer text-sm text-blue-700">
-        用量统计 · 本月 {bytes(x.MonthUp + x.MonthDown)}
-      </summary>
-      <div className="row py-2">
-        <small>近一年 · UTC · 仅显示有流量的日期</small>
-        <select
-          aria-label="统计周期"
-          value={monthly ? "month" : "day"}
-          onChange={(e) => setMonthly(e.target.value === "month")}
-        >
-          <option value="day">按日</option>
-          <option value="month">按月</option>
-        </select>
-      </div>
-      <div className="max-h-52 overflow-auto">
-        {error ||
-          (!rows
-            ? "正在加载"
-            : !rows.length
-              ? "暂无流量记录"
-              : Array.from(buckets.values()).map((d) => (
-                  <div className="row py-1 text-sm" key={d.Day}>
-                    <span>{d.Day}</span>
-                    <span>↑ {bytes(d.Up)}</span>
-                    <span>↓ {bytes(d.Down)}</span>
-                  </div>
-                )))}
-      </div>
-    </details>
-  );
-}
-
-function Traffic({ account: x }: { account: Account }) {
+function Traffic({ account: x, show }: { account: Account; show: () => void }) {
   const { State, Since } = x.Connection;
   const online = State === "online";
   const wg = x.Protocol === "wireguard";
@@ -282,20 +224,17 @@ function Traffic({ account: x }: { account: Account }) {
           <ArrowDown aria-label="下载" />
           {pending ? "—" : bytes(x.Downloaded)}
         </span>
+        <button
+          className="usage-link"
+          onClick={show}
+          aria-label={`用量明细 · ${x.Name}`}
+        >
+          <Activity />
+          用量明细
+        </button>
       </td>
     </>
   );
-}
-async function api(path: string, body?: object) {
-  const r = await fetch("/api/" + path, {
-    method: body ? "POST" : "GET",
-    headers: { "X-Vgate": "1", "Content-Type": "application/json" },
-    body: body ? JSON.stringify(body) : undefined,
-  });
-  if (r.status === 401 && path !== "login") throw Error("登录已过期");
-  const v = await r.json().catch(() => ({ error: "服务暂不可用" }));
-  if (!r.ok) throw Error(v.error || "操作失败");
-  return v;
 }
 function Brand() {
   return (
@@ -599,7 +538,6 @@ function AccountFields({
           </small>
         </label>
       )}
-      {account && <History account={account} />}
     </>
   );
 }
@@ -901,6 +839,7 @@ function App() {
     [accountFilter, filterAccounts] = useState(""),
     [order, setOrder] = useState(loadSort),
     [modal, popup] = useState<Popup>(),
+    [usageID, showUsage] = useState<number>(),
     [loading, wait] = useState(false),
     [err, error] = useState(""),
     [toast, notify] = useState(""),
@@ -912,6 +851,7 @@ function App() {
   function open(m?: Popup) {
     error("");
     popup(m);
+    showUsage(undefined);
     setMenu(false);
   }
   function go(i: number, protocol = "") {
@@ -1019,6 +959,7 @@ function App() {
         .toLowerCase()
         .includes(q.toLowerCase().trim()),
   );
+  const usageAccount = accounts.find((x) => x.ID === usageID);
   const now = today.getTime();
   const names = new Map(list.map((p) => [p.ID, p.Name]));
   function sortBy(field: Field) {
@@ -1512,6 +1453,15 @@ function App() {
                                   创建于 {date(x.CreatedAt)}
                                 </small>
                               )}
+                              {order.field === "month" &&
+                                !(x.Monthly && x.Quota) && (
+                                  <small className="block">
+                                    本月 {bytes(monthly(x))}
+                                  </small>
+                                )}
+                              {order.field === "quota" && !x.Quota && (
+                                <small className="block">不限流量</small>
+                              )}
                               {order.field === "last" && (
                                 <small className="block">
                                   {x.LastSeen
@@ -1563,7 +1513,7 @@ function App() {
                                 {status}
                               </span>
                             </td>
-                            <Traffic account={x} />
+                            <Traffic account={x} show={() => showUsage(x.ID)} />
                             <td className="expiry">
                               {x.Expires ? date(x.Expires) : "永久有效"}
                             </td>
@@ -1835,6 +1785,17 @@ function App() {
                   installed={installed}
                   selected={selected}
                 />
+                {a && (
+                  <button
+                    type="button"
+                    className="usage-link"
+                    onClick={() => showUsage(a.ID)}
+                  >
+                    <Activity />
+                    用量明细 · 本月{" "}
+                    {bytes(monthly(accounts.find((x) => x.ID === a.ID) || a))}
+                  </button>
+                )}
                 <label>
                   备注
                   <input
@@ -1914,6 +1875,14 @@ function App() {
             )}
           </form>
         </Modal>
+      )}
+      {usageAccount && (
+        <Usage
+          key={usageAccount.ID}
+          account={usageAccount}
+          protocol={names.get(usageAccount.Protocol) || usageAccount.Protocol}
+          close={() => showUsage(undefined)}
+        />
       )}
       {toast && (
         <div className="toast">

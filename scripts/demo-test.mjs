@@ -78,12 +78,20 @@ try {
       assert.equal(await dialog.locator("[name=Login]").count(), 0);
     } else assert.equal(await usePassword.count(), 0);
     await confirm();
-    await page.getByText("离线", { exact: true }).waitFor();
+    await page
+      .locator(".accounts")
+      .getByText("离线", { exact: true })
+      .waitFor();
     assert.equal(await page.locator("td.traffic span").count(), 2);
     assert.equal(
       await page.locator("td.traffic span").first().innerText(),
       "0 B",
     );
+    if (wg) {
+      await click("用量明细 · demo-user");
+      await dialog.getByText("所选时间段暂无流量记录").waitFor();
+      await click("关闭", dialog);
+    }
     await click("凭据");
     await dialog.locator("textarea").waitFor();
     const content = await dialog.locator("textarea").inputValue();
@@ -186,7 +194,10 @@ try {
     await click("更多操作");
     await click("停用", dialog);
     await confirm();
-    await page.getByText("已停用", { exact: true }).waitFor();
+    await page
+      .locator(".accounts")
+      .getByText("已停用", { exact: true })
+      .waitFor();
     await click("更多操作");
     await click("删除账号", dialog);
     await confirm();
