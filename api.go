@@ -85,19 +85,24 @@ func metrics() gin.H {
 func (a *App) overview(c *gin.Context) {
 	var accounts []Account
 	var events []Event
-	if a.db.Order("id desc").Find(&accounts).Error != nil || a.db.Order("id desc").Limit(200).Find(&events).Error != nil {
+	var subscriptions []Subscription
+	if a.db.Order("id desc").Find(&subscriptions).Error != nil || a.db.Order("id desc").Find(&accounts).Error != nil || a.db.Order("id desc").Limit(200).Find(&events).Error != nil {
 		fail(c, 500, "数据库读取失败")
 		return
 	}
+	var selectable []string
 	status := map[string]Runtime{}
 	for _, p := range catalog {
+		if subscribable(p.ID) {
+			selectable = append(selectable, p.ID)
+		}
 		r := a.engine.Call(Request{ID: p.ID, Action: "status"})
 		status[p.ID] = Runtime{State: r.State, Error: r.Error}
 	}
 	for i, x := range accounts {
 		accounts[i].Connection = a.connection(x, status[x.Protocol].State)
 	}
-	c.JSON(200, gin.H{"Host": a.host, "Demo": a.demo, "Version": version, "Catalog": catalog, "Services": status, "Jobs": a.snapshot(), "Accounts": accounts, "Events": events, "System": metrics()})
+	c.JSON(200, gin.H{"Host": a.host, "Demo": a.demo, "Version": version, "Catalog": catalog, "Services": status, "Jobs": a.snapshot(), "Accounts": accounts, "Subscriptions": subscriptions, "Subscribable": selectable, "Events": events, "System": metrics()})
 }
 func (a *App) action(c *gin.Context) {
 	id, op := c.Param("id"), c.Param("action")

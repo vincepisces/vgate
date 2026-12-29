@@ -85,6 +85,8 @@ type Data = {
   Jobs: Record<string, string>;
   Services: Record<string, { State: string; Error: string }>;
   Accounts: Account[];
+  Subscriptions: Subscription[];
+  Subscribable: string[];
   Events: {
     ID: number;
     Action: string;
@@ -130,6 +132,7 @@ const tabs = [
   { name: "协议中心", icon: Boxes },
   { name: "账号管理", icon: UsersRound },
   { name: "操作日志", icon: ScrollText },
+  { name: "订阅中心", icon: Layers3 },
 ];
 const logos: Record<string, typeof siWireguard> = {
   wireguard: siWireguard,
@@ -471,6 +474,294 @@ function AccountFields({
     </>
   );
 }
+type Subscription = {
+  ID: number;
+  Name: string;
+  Enabled: boolean;
+  Accounts: number[];
+  Expires: number;
+};
+function Subscriptions({
+  data,
+  refresh,
+  notify,
+}: {
+  data: Data;
+  refresh: () => Promise<void>;
+  notify: (text: string) => void;
+}) {
+  const [edit, show] = useState<Subscription>(),
+    [path, setPath] = useState(""),
+    [format, setFormat] = useState("auto"),
+    [err, setError] = useState(""),
+    [waiting, busy] = useState(false),
+    [query, search] = useState("");
+  const url =
+    location.origin + path + (format === "auto" ? "" : "?format=" + format);
+  const accounts = data.Accounts.filter((x) =>
+    data.Subscribable.includes(x.Protocol),
+  );
+  const eligible = (x: Account) =>
+    x.Enabled && (!x.Expires || x.Expires * 1000 > Date.now());
+  function close() {
+    show(undefined);
+    setError("");
+    setPath("");
+    setFormat("auto");
+  }
+  async function act(action: string, s: Subscription) {
+    const caution: Record<string, string> = {
+      reset: "重置后，所有旧订阅链接将立即失效。",
+      delete: "删除后无法恢复此订阅。",
+      toggle: s.Enabled ? "停用后将无法更新订阅。" : "",
+    };
+    if (
+      caution[action] &&
+      !confirm(caution[action] + " 已下载的账号凭据仍有效。继续吗？")
+    )
+      return;
+    busy(true);
+    setError("");
+    try {
+      const result = await api("subscriptions/" + action, s);
+      if (action === "link") {
+        setPath(result.Path);
+        show(s);
+      } else {
+        close();
+        notify("订阅已更新");
+        await refresh();
+      }
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      busy(false);
+    }
+  }
+  function save(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (!edit) return;
+    const fd = new FormData(e.currentTarget);
+    const expires = String(fd.get("Expires"));
+    void act(edit.ID ? "edit" : "create", {
+      ...edit,
+      Name: String(fd.get("Name")),
+      Accounts: fd.getAll("Account").map(Number),
+      Expires: expires ? Math.floor(new Date(expires).getTime() / 1000) : 0,
+    });
+  }
+  const rows = data.Subscriptions.filter((s) =>
+    s.Name.toLowerCase().includes(query.trim().toLowerCase()),
+  );
+  return (
+    <>
+      <div className="row heading">
+        <h1>订阅中心</h1>
+        <Button
+          disabled={waiting || !accounts.length}
+          onClick={() =>
+            show({ ID: 0, Name: "", Accounts: [], Enabled: true, Expires: 0 })
+          }
+        >
+          <Plus />
+          创建订阅
+        </Button>
+      </div>
+      <div className="toolbar row">
+        <span>共 {data.Subscriptions.length} 个订阅</span>
+        <div className="input search">
+          <Search />
+          <input
+            type="search"
+            placeholder="搜索订阅名称"
+            value={query}
+            onChange={(e) => search(e.target.value)}
+          />
+        </div>
+      </div>
+      {!edit && err && <p className="err">{err}</p>}
+      {!rows.length && (
+        <div className="card empty">
+          {query
+            ? "未找到匹配的订阅"
+            : accounts.length
+              ? "选择多个代理账号，生成一个可更新的订阅链接。"
+              : "请先在账号管理中创建支持订阅的代理账号。"}
+        </div>
+      )}
+      <div className="cards">
+        {rows.map((s) => {
+          const members = accounts.filter(
+            (x) => s.Accounts.includes(x.ID) && eligible(x),
+          );
+          const state = !s.Enabled
+            ? "已停用"
+            : s.Expires && s.Expires * 1000 <= Date.now()
+              ? "已过期"
+              : members.length
+                ? "有效"
+                : "无可用账号";
+          return (
+            <article className="card sub-card" key={s.ID}>
+              <div className="row">
+                <h2>{s.Name}</h2>
+                <span className={state === "有效" ? "ok" : ""}>{state}</span>
+              </div>
+              <p>
+                {members.length} 个可用账号 · 累计{" "}
+                {bytes(
+                  members.reduce((n, x) => n + x.Uploaded + x.Downloaded, 0),
+                )}
+              </p>
+              <p>{s.Expires ? date(s.Expires) + " 到期" : "永久有效"}</p>
+              <div className="row">
+                <Button
+                  size="sm"
+                  disabled={waiting || state !== "有效"}
+                  onClick={() => act("link", s)}
+                >
+                  订阅链接
+                </Button>
+                <Button
+                  size="sm"
+                  disabled={waiting}
+                  variant="secondary"
+                  onClick={() => show(s)}
+                >
+                  管理订阅
+                </Button>
+              </div>
+            </article>
+          );
+        })}
+      </div>
+      {edit && (
+        <Modal
+          title={path ? "订阅链接" : edit.ID ? "管理订阅" : "创建订阅"}
+          close={() => !waiting && close()}
+        >
+          {path ? (
+            <div className="stack">
+              <label>
+                客户端格式
+                <select
+                  value={format}
+                  onChange={(e) => setFormat(e.target.value)}
+                >
+                  {Object.entries({
+                    auto: "自动识别",
+                    clash: "Clash / Mihomo YAML",
+                    "sing-box": "sing-box JSON",
+                    base64: "Base64",
+                    uri: "URI 列表",
+                  }).map(([k, v]) => (
+                    <option value={k} key={k}>
+                      {v}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <QRCodeSVG
+                className="mx-auto"
+                value={url}
+                size={178}
+                marginSize={2}
+              />
+              <textarea
+                readOnly
+                value={url}
+                onFocus={(e) => e.target.select()}
+              />
+              <p className="auth-warning">
+                链接内含访问凭据，请勿公开。撤销订阅不会停用已导入的账号。
+              </p>
+              <div className="row">
+                <Button
+                  onClick={() =>
+                    navigator.clipboard
+                      .writeText(url)
+                      .then(() => notify("已复制到剪贴板"))
+                      .catch(() => setError("请手动复制"))
+                  }
+                >
+                  <Copy />
+                  复制链接
+                </Button>
+                <a href={url} download rel="noreferrer">
+                  下载配置
+                </a>
+              </div>
+            </div>
+          ) : (
+            <form onSubmit={save}>
+              <label>
+                订阅名称
+                <input
+                  required
+                  maxLength={48}
+                  name="Name"
+                  defaultValue={edit.Name}
+                />
+              </label>
+              <label>
+                订阅到期时间（留空永久有效）
+                <input
+                  type="datetime-local"
+                  name="Expires"
+                  defaultValue={
+                    edit.Expires ? date(edit.Expires).replace(" ", "T") : ""
+                  }
+                />
+              </label>
+              <fieldset className="stack max-h-56 overflow-auto">
+                <legend>关联账号 · 仅下发有效凭据</legend>
+                {accounts.map((x) => (
+                  <label key={x.ID} className="auth-toggle">
+                    <input
+                      type="checkbox"
+                      name="Account"
+                      value={x.ID}
+                      defaultChecked={edit.Accounts.includes(x.ID)}
+                    />
+                    {x.Name} · {x.Protocol}
+                    {!eligible(x) && "（不可用）"}
+                  </label>
+                ))}
+              </fieldset>
+              {!!edit.ID && (
+                <div className="row">
+                  {["toggle", "reset", "delete"].map((k, i) => (
+                    <Button
+                      type="button"
+                      key={k}
+                      variant="ghost"
+                      size="sm"
+                      disabled={waiting}
+                      onClick={() => act(k, edit)}
+                    >
+                      {
+                        [
+                          edit.Enabled ? "停用" : "启用",
+                          "重置链接",
+                          "删除订阅",
+                        ][i]
+                      }
+                    </Button>
+                  ))}
+                </div>
+              )}
+              <Button disabled={waiting}>
+                {edit.ID ? "保存修改" : "创建订阅"}
+              </Button>
+            </form>
+          )}
+          {err && <p className="err">{err}</p>}
+        </Modal>
+      )}
+    </>
+  );
+}
+
 function App() {
   const [d, set] = useState<Data>(),
     [auth, login] = useState(true),
@@ -753,304 +1044,316 @@ function App() {
             </div>
           </section>
         )}
-        {tab !== 0 && (
-          <div className="row heading">
-            <h1>{tabs[tab].name}</h1>
-            {tab === 1 ? (
-              <Button
-                onClick={() =>
-                  installed.length ? open({ kind: "create" }) : go(0)
-                }
-              >
-                <Plus />
-                {installed.length ? "创建账号" : "安装协议"}
-              </Button>
-            ) : (
-              <Button variant="secondary" onClick={refresh}>
-                <RefreshCw />
-                刷新
-              </Button>
-            )}
-          </div>
-        )}
-        <div className="toolbar row">
-          {tab === 0 ? (
-            <div className="filters">
-              {["全部协议", "已安装", "未安装"].map((x, i) => (
-                <button
-                  className={filter === x ? "chosen" : ""}
-                  onClick={() => choose(x)}
-                  key={x}
-                >
-                  {x}
-                  {i === 0 && <small>{list.length}</small>}
-                </button>
-              ))}
-            </div>
-          ) : tab === 1 ? (
-            <select value={selected} onChange={(e) => select(e.target.value)}>
-              <option value="">全部协议</option>
-              {installed.map((p) => (
-                <option key={p.ID} value={p.ID}>
-                  {p.Name}
-                </option>
-              ))}
-            </select>
-          ) : (
-            <span>最近 200 条操作记录</span>
-          )}
-          <div className="input search">
-            <Search />
-            <input
-              type="search"
-              placeholder={
-                ["搜索协议", "搜索账号、用户名或备注", "搜索操作记录"][tab]
-              }
-              value={q}
-              onChange={(e) => search(e.target.value)}
-            />
-          </div>
-        </div>
-        {tab === 0 ? (
+        {tab === 3 ? (
+          <Subscriptions data={d} notify={notify} refresh={refresh} />
+        ) : (
           <>
-            <section className="cards">
-              {visible.map((x) => {
-                const st = services[x.ID].State;
-                const job = jobs[x.ID];
-                return (
-                  <article key={x.ID} className="card">
-                    <div className="top">
-                      <Logo id={x.ID} />
-                      <div>
-                        <h2>{x.Name}</h2>
-                        <small>{x.Kind}</small>
-                      </div>
-                      <span className={"badge " + st}>
-                        <i className="dot" />
-                        {states[st]}
-                      </span>
-                    </div>
-                    <p>{services[x.ID].Error || x.Description}</p>
-                    <div className="actions row">
-                      <span>
-                        <Port />
-                        {ports(x)}
-                      </span>
-                      {job ? (
-                        <Button size="sm" disabled>
-                          <LoaderCircle className="spin" />
-                          {job}中
-                        </Button>
-                      ) : has(x) ? (
-                        <div className="flex gap-1">
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => go(1, x.ID)}
-                          >
-                            账号 <ArrowUpRight />
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="secondary"
-                            onClick={() => open({ kind: "manage", p: x })}
-                          >
-                            <Settings2 />
-                            管理
-                          </Button>
-                        </div>
-                      ) : (
-                        <Button
-                          size="sm"
-                          disabled={st === "unknown"}
-                          onClick={() => open({ kind: "install", p: x })}
-                        >
-                          <Download />
-                          安装
-                        </Button>
-                      )}
-                    </div>
-                  </article>
-                );
-              })}
-            </section>
-            {!visible.length && (
-              <div className="empty card">
-                <Layers3 />
-                暂无符合条件的协议
-                <Button
-                  variant="secondary"
-                  onClick={() => {
-                    choose("全部协议");
-                    search("");
-                  }}
+            {tab !== 0 && (
+              <div className="row heading">
+                <h1>{tabs[tab].name}</h1>
+                {tab === 1 ? (
+                  <Button
+                    onClick={() =>
+                      installed.length ? open({ kind: "create" }) : go(0)
+                    }
+                  >
+                    <Plus />
+                    {installed.length ? "创建账号" : "安装协议"}
+                  </Button>
+                ) : (
+                  <Button variant="secondary" onClick={refresh}>
+                    <RefreshCw />
+                    刷新
+                  </Button>
+                )}
+              </div>
+            )}
+            <div className="toolbar row">
+              {tab === 0 ? (
+                <div className="filters">
+                  {["全部协议", "已安装", "未安装"].map((x, i) => (
+                    <button
+                      className={filter === x ? "chosen" : ""}
+                      onClick={() => choose(x)}
+                      key={x}
+                    >
+                      {x}
+                      {i === 0 && <small>{list.length}</small>}
+                    </button>
+                  ))}
+                </div>
+              ) : tab === 1 ? (
+                <select
+                  value={selected}
+                  onChange={(e) => select(e.target.value)}
                 >
-                  查看全部协议
-                </Button>
+                  <option value="">全部协议</option>
+                  {installed.map((p) => (
+                    <option key={p.ID} value={p.ID}>
+                      {p.Name}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <span>最近 200 条操作记录</span>
+              )}
+              <div className="input search">
+                <Search />
+                <input
+                  type="search"
+                  placeholder={
+                    ["搜索协议", "搜索账号、用户名或备注", "搜索操作记录"][tab]
+                  }
+                  value={q}
+                  onChange={(e) => search(e.target.value)}
+                />
               </div>
-            )}
-            <Host data={d} />
-          </>
-        ) : tab === 1 ? (
-          <div className="card table-wrap accounts">
-            {rows.length > 0 && (
-              <div className="traffic-summary">
-                <span>
-                  在线 / 账号{" "}
-                  <b>
-                    {rows.filter((x) => x.Connection.State === "online").length}{" "}
-                    / {rows.length}
-                  </b>
-                </span>
-                <span>
-                  累计上传{" "}
-                  <b>{bytes(rows.reduce((n, x) => n + x.Uploaded, 0))}</b>
-                </span>
-                <span>
-                  累计下载{" "}
-                  <b>{bytes(rows.reduce((n, x) => n + x.Downloaded, 0))}</b>
-                </span>
-              </div>
-            )}
-            {!rows.length ? (
-              <div className="empty">
-                <UsersRound />
-                {accounts.length
-                  ? "未找到匹配的账号"
-                  : installed.length
-                    ? "还没有账号"
-                    : "安装协议后即可创建账号"}
-              </div>
-            ) : (
-              <table>
-                <thead>
-                  <tr>
-                    {[
-                      "账号名称",
-                      "协议",
-                      "账号状态",
-                      "连接状态",
-                      "累计上传 / 下载",
-                      "到期时间",
-                      "操作",
-                    ].map((s) => (
-                      <th key={s}>{s}</th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {rows.map((x) => {
-                    const status = !x.Enabled
-                      ? "已停用"
-                      : x.Expires && x.Expires * 1000 < Date.now()
-                        ? "已过期"
-                        : "已启用";
+            </div>
+            {tab === 0 ? (
+              <>
+                <section className="cards">
+                  {visible.map((x) => {
+                    const st = services[x.ID].State;
+                    const job = jobs[x.ID];
                     return (
-                      <tr key={x.ID}>
-                        <td>
-                          <strong>{x.Name}</strong>
-                          {x.Protocol === "openvpn" && (
-                            <small className="block">
-                              {x.AuthMode === "certificate"
-                                ? "证书免密"
-                                : `用户名：${x.Login || x.Name}`}
-                            </small>
-                          )}
-                          <small className="block">{x.Note}</small>
-                        </td>
-                        <td>
-                          <span className="flex items-center gap-2">
-                            <Logo id={x.Protocol} />
-                            {list.find((p) => p.ID === x.Protocol)?.Name}
-                          </span>
-                        </td>
-                        <td>
-                          <span
-                            className={
-                              "badge " +
-                              (status === "已启用" ? "running" : "stopped")
-                            }
-                          >
+                      <article key={x.ID} className="card">
+                        <div className="top">
+                          <Logo id={x.ID} />
+                          <div>
+                            <h2>{x.Name}</h2>
+                            <small>{x.Kind}</small>
+                          </div>
+                          <span className={"badge " + st}>
                             <i className="dot" />
-                            {status}
+                            {states[st]}
                           </span>
-                        </td>
-                        <Traffic account={x} />
-                        <td className="expiry">
-                          {x.Expires ? date(x.Expires) : "永久有效"}
-                        </td>
-                        <td>
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            disabled={status !== "已启用"}
-                            onClick={() => view(x)}
-                          >
-                            <KeyRound />
-                            凭据
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            aria-label="更多操作"
-                            onClick={() => open({ kind: "edit", a: x })}
-                          >
-                            <MoreHorizontal />
-                          </Button>
-                        </td>
-                      </tr>
+                        </div>
+                        <p>{services[x.ID].Error || x.Description}</p>
+                        <div className="actions row">
+                          <span>
+                            <Port />
+                            {ports(x)}
+                          </span>
+                          {job ? (
+                            <Button size="sm" disabled>
+                              <LoaderCircle className="spin" />
+                              {job}中
+                            </Button>
+                          ) : has(x) ? (
+                            <div className="flex gap-1">
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => go(1, x.ID)}
+                              >
+                                账号 <ArrowUpRight />
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="secondary"
+                                onClick={() => open({ kind: "manage", p: x })}
+                              >
+                                <Settings2 />
+                                管理
+                              </Button>
+                            </div>
+                          ) : (
+                            <Button
+                              size="sm"
+                              disabled={st === "unknown"}
+                              onClick={() => open({ kind: "install", p: x })}
+                            >
+                              <Download />
+                              安装
+                            </Button>
+                          )}
+                        </div>
+                      </article>
                     );
                   })}
-                </tbody>
-              </table>
-            )}
-            {rows.length > 0 && (
-              <p className="sampling">
-                每 5 秒刷新 · 从客户端角度统计上传和下载，短连接可能漏计。
-                {rows.some((x) => x.Protocol === "wireguard") &&
-                  "WireGuard 在 3 分钟内有握手视为在线。"}
-                {rows.some((x) => xrayIcons[x.Protocol]) &&
-                  "Xray 账号在 3 分钟内有流量视为近期活跃。"}
-              </p>
-            )}
-          </div>
-        ) : (
-          <div className="card table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  {["操作时间", "操作类型", "目标", "结果"].map((s) => (
-                    <th key={s}>{s}</th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {d.Events.filter((x) =>
-                  (x.Action + x.Target + x.Result)
-                    .toLowerCase()
-                    .includes(q.toLowerCase()),
-                ).map((x) => (
-                  <tr key={x.ID}>
-                    <td>{date(x.CreatedAt)}</td>
-                    <td>{x.Action}</td>
-                    <td>{x.Target}</td>
-                    <td
-                      className={
-                        x.Result === "成功"
-                          ? "ok"
-                          : x.Result === "开始"
-                            ? ""
-                            : "err"
-                      }
+                </section>
+                {!visible.length && (
+                  <div className="empty card">
+                    <Layers3 />
+                    暂无符合条件的协议
+                    <Button
+                      variant="secondary"
+                      onClick={() => {
+                        choose("全部协议");
+                        search("");
+                      }}
                     >
-                      {x.Result}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-            {!d.Events.length && <div className="empty">暂无操作记录</div>}
-          </div>
+                      查看全部协议
+                    </Button>
+                  </div>
+                )}
+                <Host data={d} />
+              </>
+            ) : tab === 1 ? (
+              <div className="card table-wrap accounts">
+                {rows.length > 0 && (
+                  <div className="traffic-summary">
+                    <span>
+                      在线 / 账号{" "}
+                      <b>
+                        {
+                          rows.filter((x) => x.Connection.State === "online")
+                            .length
+                        }{" "}
+                        / {rows.length}
+                      </b>
+                    </span>
+                    <span>
+                      累计上传{" "}
+                      <b>{bytes(rows.reduce((n, x) => n + x.Uploaded, 0))}</b>
+                    </span>
+                    <span>
+                      累计下载{" "}
+                      <b>{bytes(rows.reduce((n, x) => n + x.Downloaded, 0))}</b>
+                    </span>
+                  </div>
+                )}
+                {!rows.length ? (
+                  <div className="empty">
+                    <UsersRound />
+                    {accounts.length
+                      ? "未找到匹配的账号"
+                      : installed.length
+                        ? "还没有账号"
+                        : "安装协议后即可创建账号"}
+                  </div>
+                ) : (
+                  <table>
+                    <thead>
+                      <tr>
+                        {[
+                          "账号名称",
+                          "协议",
+                          "账号状态",
+                          "连接状态",
+                          "累计上传 / 下载",
+                          "到期时间",
+                          "操作",
+                        ].map((s) => (
+                          <th key={s}>{s}</th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {rows.map((x) => {
+                        const status = !x.Enabled
+                          ? "已停用"
+                          : x.Expires && x.Expires * 1000 < Date.now()
+                            ? "已过期"
+                            : "已启用";
+                        return (
+                          <tr key={x.ID}>
+                            <td>
+                              <strong>{x.Name}</strong>
+                              {x.Protocol === "openvpn" && (
+                                <small className="block">
+                                  {x.AuthMode === "certificate"
+                                    ? "证书免密"
+                                    : `用户名：${x.Login || x.Name}`}
+                                </small>
+                              )}
+                              <small className="block">{x.Note}</small>
+                            </td>
+                            <td>
+                              <span className="flex items-center gap-2">
+                                <Logo id={x.Protocol} />
+                                {list.find((p) => p.ID === x.Protocol)?.Name}
+                              </span>
+                            </td>
+                            <td>
+                              <span
+                                className={
+                                  "badge " +
+                                  (status === "已启用" ? "running" : "stopped")
+                                }
+                              >
+                                <i className="dot" />
+                                {status}
+                              </span>
+                            </td>
+                            <Traffic account={x} />
+                            <td className="expiry">
+                              {x.Expires ? date(x.Expires) : "永久有效"}
+                            </td>
+                            <td>
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                disabled={status !== "已启用"}
+                                onClick={() => view(x)}
+                              >
+                                <KeyRound />
+                                凭据
+                              </Button>
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                aria-label="更多操作"
+                                onClick={() => open({ kind: "edit", a: x })}
+                              >
+                                <MoreHorizontal />
+                              </Button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                )}
+                {rows.length > 0 && (
+                  <p className="sampling">
+                    每 5 秒刷新 · 从客户端角度统计上传和下载，短连接可能漏计。
+                    {rows.some((x) => x.Protocol === "wireguard") &&
+                      "WireGuard 在 3 分钟内有握手视为在线。"}
+                    {rows.some((x) => xrayIcons[x.Protocol]) &&
+                      "Xray 账号在 3 分钟内有流量视为近期活跃。"}
+                  </p>
+                )}
+              </div>
+            ) : (
+              <div className="card table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      {["操作时间", "操作类型", "目标", "结果"].map((s) => (
+                        <th key={s}>{s}</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {d.Events.filter((x) =>
+                      (x.Action + x.Target + x.Result)
+                        .toLowerCase()
+                        .includes(q.toLowerCase()),
+                    ).map((x) => (
+                      <tr key={x.ID}>
+                        <td>{date(x.CreatedAt)}</td>
+                        <td>{x.Action}</td>
+                        <td>{x.Target}</td>
+                        <td
+                          className={
+                            x.Result === "成功"
+                              ? "ok"
+                              : x.Result === "开始"
+                                ? ""
+                                : "err"
+                          }
+                        >
+                          {x.Result}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                {!d.Events.length && <div className="empty">暂无操作记录</div>}
+              </div>
+            )}
+          </>
         )}
         <footer>
           <span>

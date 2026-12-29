@@ -141,7 +141,7 @@ func newApp(dir, host string, demo bool) *App {
 	sql, e := db.DB()
 	must(e)
 	sql.SetMaxOpenConns(1)
-	must(db.AutoMigrate(&Admin{}, &Account{}, &Event{}))
+	must(db.AutoMigrate(&Admin{}, &Account{}, &Subscription{}, &Event{}))
 	a := &App{db: db, dir: dir, host: host, demo: demo, box: box, engine: socketEngine{}, sessions: map[string]time.Time{}, attempts: map[string][]time.Time{}, jobs: map[string]string{}}
 	if demo {
 		a.engine = &simulator{states: map[string]string{}}
@@ -254,6 +254,7 @@ func (a *App) router() *gin.Engine {
 	r.StaticFS("/assets", http.FS(assets))
 	r.GET("/", func(c *gin.Context) { c.FileFromFS("/", http.FS(root)) })
 	r.GET("/logo.svg", func(c *gin.Context) { c.FileFromFS("logo.svg", http.FS(root)) })
+	r.GET("/sub/:token", a.subscribe)
 	r.POST("/api/login", a.login)
 	api := r.Group("/api")
 	api.Use(func(c *gin.Context) {
@@ -294,6 +295,7 @@ func (a *App) router() *gin.Engine {
 	api.GET("/overview", a.overview)
 	api.GET("/progress", a.progress)
 	api.POST("/service/:id/:action", a.action)
+	api.POST("/subscriptions/:action", a.subscription)
 	api.POST("/accounts/:action", a.account)
 	return r
 }

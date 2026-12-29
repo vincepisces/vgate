@@ -1154,3 +1154,29 @@ textarea {
     display: none;
   }
 }
+.sub-card {
+  display: grid;
+  gap: 14px;
+  font-size: 14px;
+  color: #53647b;
+}
+.sub-card h2 {
+  font-size: 18px;
+  overflow-wrap: anywhere;
+  color: #172b45;
+  font-weight: 600;
+  max-width: 73%;
+}
+@media (max-width: 520px) {
+  nav button svg {
+    display: none;
+  }
+  nav button {
+    font-size: 13px;
+  }
+}
+@media (min-width: 761px) and (max-width: 1020px) {
+  nav button svg {
+    display: none;
+  }
+}
