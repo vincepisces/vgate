@@ -8,9 +8,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -55,7 +57,9 @@ func (d sing) Issue() string {
 	}
 	return token(24)
 }
-func (d sing) Entry(a Account, s string) Peer { return Peer{a.Name, s, 0, a.Expires} }
+func (d sing) Entry(a Account, s string) Peer {
+	return Peer{Name: a.Name, Key: s, Expires: a.Expires, MaxIPs: a.MaxIPs}
+}
 func (d sing) Valid(p Peer) bool {
 	switch d {
 	case "ss2022":
@@ -130,7 +134,12 @@ func (d sing) nodes(a Account, key, host, server string, clash, box node) (node,
 		clash["tls"] = true
 		clash["username"], box["username"] = a.Name, a.Name
 	}
-	return clash, box, d.Export(a, key, host, Runtime{Public: server}).Content
+	link := d.Export(a, key, host, Runtime{Public: server}).Content
+	if link != "" {
+		raw, _, _ := strings.Cut(link, "#")
+		link = raw + "#" + url.PathEscape(clash["name"].(string))
+	}
+	return clash, box, link
 }
 func (d sing) controller() string { return fmt.Sprintf("127.0.0.1:%d", 20000+find(string(d)).Port) }
 func (d sing) config(peers []Peer, server, secret string) (string, error) {
@@ -200,31 +209,80 @@ func (d sing) traffic(ctx context.Context) (map[string][]Reading, error) {
 	if resp.StatusCode != 200 {
 		return nil, errStats
 	}
-	return parseSing(resp.Body)
+	limits := map[string]int{}
+	if !d.local() {
+		var peers []Peer
+		if json.Unmarshal([]byte(read(base+string(d)+"/peers.json")), &peers) != nil {
+			return nil, errStats
+		}
+		for _, p := range peers {
+			if p.MaxIPs > 0 {
+				limits[p.Name] = p.MaxIPs
+			}
+		}
+	}
+	rows, closeIDs, err := singSnapshot(resp.Body, limits)
+	if err != nil {
+		return nil, err
+	}
+	for _, id := range closeIDs {
+		// Only validated, individual connection IDs. Never call the bulk endpoint.
+		del, _ := http.NewRequestWithContext(ctx, "DELETE", req.URL.String()+"/"+id, nil)
+		del.Header.Set("Authorization", "Bearer "+secret)
+		res, e := tr.RoundTrip(del)
+		if e == nil {
+			res.Body.Close()
+		}
+		if e != nil || res.StatusCode != http.StatusNoContent {
+			log.Printf("%s: source limit enforcement incomplete", d)
+			break
+		}
+	}
+	return rows, nil
 }
-func parseSing(r io.Reader) (map[string][]Reading, error) {
+func singSnapshot(r io.Reader, limits map[string]int) (map[string][]Reading, []string, error) {
 	var v struct {
 		Connections []struct {
 			ID               string
 			Start            time.Time
 			Upload, Download int64
 			Chains           []string
+			Metadata         struct{ SourceIP string }
 		}
 	}
 	if json.NewDecoder(io.LimitReader(r, 8<<20)).Decode(&v) != nil || v.Connections == nil {
-		return nil, errStats
+		return nil, nil, errStats
 	}
 	rows := map[string][]Reading{}
+	var closeIDs []string
+	allowed := map[string]map[string]bool{}
+	if len(limits) > 0 {
+		sort.SliceStable(v.Connections, func(i, j int) bool { return v.Connections[i].Start.Before(v.Connections[j].Start) })
+	}
 	for _, c := range v.Connections {
 		if len(c.Chains) != 1 || !strings.HasPrefix(c.Chains[0], "acct-") || !uuid4.MatchString(c.ID) || c.Upload < 0 || c.Download < 0 {
-			return nil, errStats
+			return nil, nil, errStats
 		}
 		n, e := hex.DecodeString(c.Chains[0][5:])
 		if e != nil || !username.Match(n) {
-			return nil, errStats
+			return nil, nil, errStats
 		}
 		name := string(n)
+		if maxIPs := limits[name]; maxIPs > 0 {
+			ip := net.ParseIP(c.Metadata.SourceIP)
+			if ip == nil || c.Start.IsZero() {
+				return nil, nil, errStats
+			}
+			if allowed[name] == nil {
+				allowed[name] = map[string]bool{}
+			}
+			if len(allowed[name]) < maxIPs {
+				allowed[name][ip.String()] = true
+			} else if !allowed[name][ip.String()] && len(closeIDs) < 64 {
+				closeIDs = append(closeIDs, c.ID)
+			}
+		}
 		rows[name] = append(rows[name], Reading{Session: c.ID, Up: c.Upload, Down: c.Download, Since: c.Start.Unix(), Online: true})
 	}
-	return rows, nil
+	return rows, closeIDs, nil
 }

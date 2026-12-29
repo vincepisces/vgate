@@ -26,17 +26,17 @@ func TestQuotaAndBatch(t *testing.T) {
 	now := time.Now().UTC()
 	traffic := &Traffic{"generation", map[string][]Reading{"team-01": {{Session: "xray", Up: 30, Down: 45}}}}
 	for range 2 {
-		if a.record("vless", traffic, now) != nil {
+		if a.record("vless", traffic, now, a.revisions["vless"]) != nil {
 			t.Fatal("record")
 		}
 	}
 	traffic.Rows["team-01"][0].Up = 55
 	f.fail = true
-	if a.record("vless", traffic, now) == nil {
+	if a.record("vless", traffic, now, a.revisions["vless"]) == nil {
 		t.Fatal("missed sync failure")
 	}
 	f.fail = false
-	if a.record("vless", traffic, now) != nil || len(f.peers) != 2 {
+	if a.record("vless", traffic, now, a.revisions["vless"]) != nil || len(f.peers) != 2 {
 		t.Fatal("failed to enforce quota")
 	}
 	call("/api/accounts/export", Account{ID: 1, Protocol: "vless"}, 409, "")
@@ -45,7 +45,7 @@ func TestQuotaAndBatch(t *testing.T) {
 		t.Fatal("daily totals")
 	}
 	call("/api/accounts/toggle", Account{ID: 2, Protocol: "vless"}, 200, "")
-	if a.record("vless", nil, now.AddDate(0, 1, 0)) != nil || len(f.peers) != 2 || f.peers[0].Name != "team-01" || f.peers[1].Name != "team-03" {
+	if a.record("vless", nil, now.AddDate(0, 1, 0), a.revisions["vless"]) != nil || len(f.peers) != 2 || f.peers[0].Name != "team-01" || f.peers[1].Name != "team-03" {
 		t.Fatal("monthly reset")
 	}
 	var x Account

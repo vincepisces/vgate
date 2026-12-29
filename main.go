@@ -27,25 +27,26 @@ var web embed.FS
 const version = "0.5.0"
 
 type Account struct {
-	ID                             uint   `gorm:"primaryKey"`
-	Name                           string `gorm:"uniqueIndex:idx_name"`
-	Protocol                       string `gorm:"uniqueIndex:idx_name"`
-	Secret                         []byte `json:"-"`
-	AuthMode                       string
-	Login                          string
-	PasswordHash                   []byte `json:"-"`
-	Slot                           int
-	Enabled                        bool
-	Expires                        int64
-	Note                           string
-	CreatedAt                      time.Time
-	Uploaded, Downloaded, LastSeen int64
-	Quota, MonthUp, MonthDown      int64
-	Monthly                        bool
-	Month                          string
-	NeedsSync                      bool       `json:"-"`
-	Checkpoints                    string     `json:"-"`
-	Connection                     Connection `gorm:"-"`
+	ID                               uint   `gorm:"primaryKey"`
+	Name                             string `gorm:"uniqueIndex:idx_name"`
+	Protocol                         string `gorm:"uniqueIndex:idx_name"`
+	Secret                           []byte `json:"-"`
+	AuthMode                         string
+	Login                            string
+	PasswordHash                     []byte `json:"-"`
+	Slot                             int
+	Enabled                          bool
+	Expires                          int64
+	Note                             string
+	CreatedAt                        time.Time
+	Uploaded, Downloaded, LastSeen   int64
+	Quota, MonthUp, MonthDown        int64
+	UploadMbps, DownloadMbps, MaxIPs int
+	Monthly                          bool
+	Month                            string
+	NeedsSync                        bool       `json:"-"`
+	Checkpoints                      string     `json:"-"`
+	Connection                       Connection `gorm:"-"`
 }
 type Event struct {
 	ID                     uint
@@ -69,6 +70,7 @@ type App struct {
 	live       sync.Map
 	tasks      sync.Mutex
 	jobs       map[string]string
+	revisions  map[string]uint64
 }
 
 func must(err error) {

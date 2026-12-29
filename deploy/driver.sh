@@ -120,9 +120,9 @@ upgrade_openvpn(){
 sync_files(){
  case "$id" in
  wireguard)
-  { printf '[Interface]\nPrivateKey = %s\nListenPort = 51820\nAddress = 10.91.0.1/24\n' "$(cat private)"; cat entries; } > next
+  { printf '[Interface]\nPrivateKey = %s\nListenPort = 51820\nAddress = 10.91.0.1/24\n' "$(cat private)"; if grep -q '^# rate ' entries; then echo "PostUp = $base/rates"; fi; cat entries; } > next
   mv next vgwg0.conf
-  if systemctl is-active --quiet "$unit"; then wg syncconf vgwg0 <(wg-quick strip "$dir/vgwg0.conf"); fi;;
+  if systemctl is-active --quiet "$unit"; then wg syncconf vgwg0 <(wg-quick strip "$dir/vgwg0.conf"); "$base/rates"; fi;;
  openvpn)
   # Upgrade existing installations only when the first active cert is added.
   local migrated=0

@@ -141,13 +141,27 @@ func (a *App) collect(id string) error {
 	if e := a.db.Model(&Account{}).Where("protocol = ?", id).Count(&count).Error; e != nil || count == 0 {
 		return e
 	}
+	a.tasks.Lock()
+	revision, busy := a.revisions[id], a.jobs[id] != ""
+	a.tasks.Unlock()
+	if busy {
+		return nil
+	}
 	r := a.engine.Call(Request{ID: id, Action: "traffic"})
-	return a.record(id, r.Traffic, time.Now())
+	return a.record(id, r.Traffic, time.Now(), revision)
 }
-func (a *App) record(id string, traffic *Traffic, now time.Time) error {
+func (a *App) record(id string, traffic *Traffic, now time.Time, revision uint64) error {
 	sample := liveSnapshot{now, map[uint]Connection{}}
 	pending := false
 	err := a.db.Transaction(func(tx *gorm.DB) error {
+		// The database transaction serializes account edits after this check.
+		a.tasks.Lock()
+		stale := a.revisions[id] != revision || a.jobs[id] != ""
+		a.tasks.Unlock()
+		if stale {
+			traffic = nil
+			return nil
+		}
 		var accounts []Account
 		if e := tx.Where("protocol = ?", id).Find(&accounts).Error; e != nil {
 			return e

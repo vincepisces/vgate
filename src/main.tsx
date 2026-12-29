@@ -66,6 +66,9 @@ type Account = {
   Enabled: boolean;
   Expires: number;
   Quota: number;
+  UploadMbps: number;
+  DownloadMbps: number;
+  MaxIPs: number;
   MonthUp: number;
   MonthDown: number;
   Monthly: boolean;
@@ -555,6 +558,36 @@ function AccountFields({
         />
         每月 1 日重置配额（UTC）
       </label>
+      {protocol === "wireguard" &&
+        (["UploadMbps", "DownloadMbps"] as const).map((field) => (
+          <label key={field}>
+            {field === "UploadMbps" ? "上传" : "下载"}限速（Mbps，0 不限）
+            <input
+              name={field}
+              type="number"
+              min={0}
+              max={10000}
+              defaultValue={account?.[field] || 0}
+            />
+          </label>
+        ))}
+      {installed.some(
+        (p) => p.ID === protocol && p.Kind === "sing-box 代理",
+      ) && (
+        <label>
+          同时在线来源 IP 数（0 不限）
+          <input
+            name="MaxIPs"
+            type="number"
+            min={0}
+            max={256}
+            defaultValue={account?.MaxIPs || 0}
+          />
+          <small>
+            约每 5 秒检查，保留较早的连接。共享公网 IP 的设备算作一个。
+          </small>
+        </label>
+      )}
       {account && <History account={account} />}
     </>
   );
@@ -1017,6 +1050,9 @@ function App() {
           Protocol: a?.Protocol,
           ...data,
           Count: Number(data.Count || 1),
+          UploadMbps: Number(data.UploadMbps || 0),
+          DownloadMbps: Number(data.DownloadMbps || 0),
+          MaxIPs: Number(data.MaxIPs || 0),
           Quota: Math.round(Number(data.Quota || 0) * 2 ** 30),
           Monthly: data.Monthly === "on",
           Expires:
@@ -1349,6 +1385,17 @@ function App() {
                                 </small>
                               )}
                               <small className="block">{x.Note}</small>
+                              {(x.UploadMbps > 0 || x.DownloadMbps > 0) && (
+                                <small className="block">
+                                  限速 ↑{x.UploadMbps || "∞"} ↓
+                                  {x.DownloadMbps || "∞"} Mbps
+                                </small>
+                              )}
+                              {x.MaxIPs > 0 && (
+                                <small className="block">
+                                  同时在线 ≤ {x.MaxIPs} 个 IP
+                                </small>
+                              )}
                               {x.Quota > 0 && (
                                 <small className="block">
                                   {x.Monthly ? "本月" : "累计"} {bytes(used(x))}{" "}

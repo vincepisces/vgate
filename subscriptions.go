@@ -143,6 +143,7 @@ func (a *App) subscribe(c *gin.Context) {
 	var links, names []string
 	var up, down, total int64
 	unlimited := false
+	server := ""
 	for _, x := range rows {
 		if !subscribable(x.Protocol) || !x.Enabled || (x.Expires != 0 && x.Expires <= time.Now().Unix()) {
 			continue
@@ -160,8 +161,7 @@ func (a *App) subscribe(c *gin.Context) {
 			c.Status(500)
 			return
 		}
-		server := ""
-		if x.Protocol == "ss2022" {
+		if x.Protocol == "ss2022" && server == "" {
 			server = a.engine.Call(Request{ID: x.Protocol, Action: "status"}).Public
 		}
 		proxy, outbound, link := proxyNode(x, key, a.host, server)

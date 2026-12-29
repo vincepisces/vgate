@@ -27,6 +27,10 @@ func (a *App) busy(id, task string) bool {
 	if a.jobs[id] != "" {
 		return true
 	}
+	if a.revisions == nil {
+		a.revisions = map[string]uint64{}
+	}
+	a.revisions[id]++
 	a.jobs[id] = task
 	return false
 }
@@ -161,7 +165,7 @@ func (a *App) account(c *gin.Context) {
 		Password string
 		Count    int
 	}
-	if accountActions[op] == "" || c.ShouldBindJSON(&v) != nil || find(v.Protocol) == nil || len([]rune(v.Note)) > 100 || v.Expires < 0 || v.Quota < 0 || v.Quota > 1<<52 || v.Count < 0 || v.Count > 50 || (v.Count > 1 && (op != "create" || (v.Protocol == "openvpn" && v.AuthMode == passwordMode))) {
+	if accountActions[op] == "" || c.ShouldBindJSON(&v) != nil || find(v.Protocol) == nil || !validLimits(v.Protocol, v.UploadMbps, v.DownloadMbps, v.MaxIPs) || len([]rune(v.Note)) > 100 || v.Expires < 0 || v.Quota < 0 || v.Quota > 1<<52 || v.Count < 0 || v.Count > 50 || (v.Count > 1 && (op != "create" || (v.Protocol == "openvpn" && v.AuthMode == passwordMode))) {
 		fail(c, 400, "无效参数")
 		return
 	}
@@ -188,7 +192,7 @@ func (a *App) account(c *gin.Context) {
 				if !username.MatchString(name) {
 					return errors.New("账号名为 2–32 位字母、数字、点、横线或下划线，须以字母或数字开头")
 				}
-				x = Account{Protocol: p.ID, Name: name, Quota: v.Quota, Monthly: v.Monthly, Month: monthUTC(time.Now()), Enabled: true, Note: v.Note, Expires: v.Expires}
+				x = Account{Protocol: p.ID, Name: name, Quota: v.Quota, UploadMbps: v.UploadMbps, DownloadMbps: v.DownloadMbps, MaxIPs: v.MaxIPs, Monthly: v.Monthly, Month: monthUTC(time.Now()), Enabled: true, Note: v.Note, Expires: v.Expires}
 				var occupied []int
 				if tx.Model(&Account{}).Where("protocol = ?", p.ID).Pluck("slot", &occupied).Error != nil {
 					return errors.New("查询失败")
@@ -232,6 +236,7 @@ func (a *App) account(c *gin.Context) {
 			case "edit":
 				x.Note = v.Note
 				x.Quota, x.Monthly = v.Quota, v.Monthly
+				x.UploadMbps, x.DownloadMbps, x.MaxIPs = v.UploadMbps, v.DownloadMbps, v.MaxIPs
 				x.Expires = v.Expires
 			}
 			if p.ID == "openvpn" && (op == "create" || op == "edit" || op == "reset") {

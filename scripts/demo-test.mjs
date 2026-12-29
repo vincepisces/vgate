@@ -20,17 +20,26 @@ try {
     await dialog.waitFor({ state: "hidden" });
   };
   for (const p of first.Catalog) {
-    const card = page
-      .locator("article")
-      .filter({
-        has: page.getByRole("heading", { name: p.Name, exact: true }),
-      });
+    const card = page.locator("article").filter({
+      has: page.getByRole("heading", { name: p.Name, exact: true }),
+    });
     await click("安装", card);
     await confirm("安装");
     await click("账号", card);
     await click("创建账号");
     await dialog.locator("[name=Name]").fill("demo-user");
     const vpn = p.ID === "openvpn";
+    const wg = p.ID === "wireguard",
+      ips = p.Kind === "sing-box 代理";
+    for (const [field, enabled] of [
+      ["UploadMbps", wg],
+      ["DownloadMbps", wg],
+      ["MaxIPs", ips],
+    ]) {
+      const input = dialog.locator(`[name=${field}]`);
+      assert.equal(await input.count(), Number(enabled));
+      if (enabled) await input.fill("3");
+    }
     const usePassword = dialog.getByRole("checkbox", {
       name: "使用用户名和密码",
     });
@@ -134,6 +143,13 @@ try {
       await click("账号管理");
     }
     await click("更多操作");
+    if (wg || ips)
+      assert.equal(
+        await dialog
+          .locator(wg ? "[name=UploadMbps]" : "[name=MaxIPs]")
+          .inputValue(),
+        "3",
+      );
     await dialog.locator("[name=Note]").fill("test");
     await click("保存修改");
     await page.getByText("test", { exact: true }).waitFor();

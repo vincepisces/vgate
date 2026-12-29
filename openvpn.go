@@ -154,11 +154,11 @@ func (openvpn) Entry(a Account, s string) Peer {
 		if cert == nil || cert.Type != "CERTIFICATE" {
 			return Peer{}
 		}
-		return Peer{a.Name, "cert:" + digest(string(cert.Bytes)), 0, a.Expires}
+		return Peer{Name: a.Name, Key: "cert:" + digest(string(cert.Bytes)), Expires: a.Expires}
 	case passwordMode:
-		return Peer{a.Login, string(a.PasswordHash), 0, a.Expires}
+		return Peer{Name: a.Login, Key: string(a.PasswordHash), Expires: a.Expires}
 	case "":
-		return Peer{a.Name, digest(s), 0, a.Expires}
+		return Peer{Name: a.Name, Key: digest(s), Expires: a.Expires}
 	default:
 		return Peer{}
 	}

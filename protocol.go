@@ -27,9 +27,10 @@ type Driver interface {
 }
 type Credential struct{ Filename, Content, Username, Password string }
 type Peer struct {
-	Name, Key string
-	Slot      int
-	Expires   int64
+	Name, Key                        string
+	Slot                             int
+	UploadMbps, DownloadMbps, MaxIPs int
+	Expires                          int64
 }
 type Runtime struct {
 	State, Public, Error string
@@ -94,7 +95,7 @@ func (wireguard) Entry(a Account, s string) Peer {
 	if err != nil {
 		return Peer{}
 	}
-	return Peer{a.Name, base64.StdEncoding.EncodeToString(priv.PublicKey().Bytes()), a.Slot, a.Expires}
+	return Peer{Name: a.Name, Key: base64.StdEncoding.EncodeToString(priv.PublicKey().Bytes()), Slot: a.Slot, Expires: a.Expires, UploadMbps: a.UploadMbps, DownloadMbps: a.DownloadMbps}
 }
 func (wireguard) Valid(p Peer) bool {
 	b, e := base64.StdEncoding.Strict().DecodeString(p.Key)
@@ -117,11 +118,15 @@ PersistentKeepalive = 25
 type mtproxy struct{}
 
 func (mtproxy) Issue() string                  { return hex.EncodeToString(random(16)) }
-func (mtproxy) Entry(a Account, s string) Peer { return Peer{a.Name, s, 0, a.Expires} }
+func (mtproxy) Entry(a Account, s string) Peer { return Peer{Name: a.Name, Key: s, Expires: a.Expires} }
 func (mtproxy) Valid(p Peer) bool {
 	_, err := hex.DecodeString(p.Key)
 	return len(p.Key) == 32 && err == nil
 }
 func (mtproxy) Export(a Account, s, host string, r Runtime) Credential {
 	return Credential{Content: "tg://proxy?server=" + host + "&port=8443&secret=dd" + s}
+}
+
+func validLimits(id string, up, down, ips int) bool {
+	return up >= 0 && up <= 10000 && down >= 0 && down <= 10000 && ips >= 0 && ips <= 256 && (up+down == 0 || id == "wireguard") && (ips == 0 || (isSing(id) && !sing(id).local()))
 }

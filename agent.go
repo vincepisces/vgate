@@ -28,6 +28,9 @@ var driver string
 //go:embed deploy/network.sh
 var network string
 
+//go:embed deploy/rates.sh
+var rates string
+
 type Request struct {
 	ID, Action string
 	Peers      []Peer
@@ -111,6 +114,8 @@ func installNetwork() {
 	must(os.Chmod(base, 0755))
 	must(write(base+"network", network))
 	must(os.Chmod(base+"network", 0755))
+	must(write(base+"rates", rates))
+	must(os.Chmod(base+"rates", 0700))
 }
 func runAgent() {
 	installNetwork()
@@ -285,13 +290,16 @@ func renderKeys(p Protocol, peers []Peer, server, secret string) (string, error)
 		if p.ID == "openvpn" && strings.HasPrefix(v.Key, "cert:") {
 			name = "cert:" + name
 		}
-		if !username.MatchString(v.Name) || !p.Engine.Valid(v) || names[name] || (v.Slot != 0 && slots[v.Slot]) {
+		if !validLimits(p.ID, v.UploadMbps, v.DownloadMbps, v.MaxIPs) || !username.MatchString(v.Name) || !p.Engine.Valid(v) || names[name] || (v.Slot != 0 && slots[v.Slot]) {
 			return "", errors.New("凭据格式无效")
 		}
 		names[name] = true
 		slots[v.Slot] = true
 		switch p.ID {
 		case "wireguard":
+			if v.UploadMbps > 0 || v.DownloadMbps > 0 {
+				fmt.Fprintf(&b, "# rate %d %d %d\n", v.Slot, v.UploadMbps, v.DownloadMbps)
+			}
 			fmt.Fprintf(&b, "[Peer]\nPublicKey = %s\nAllowedIPs = 10.91.0.%d/32\n", v.Key, v.Slot)
 		case "openvpn":
 			fmt.Fprintf(&b, "%s %s\n", v.Name, v.Key)

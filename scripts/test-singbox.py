@@ -47,6 +47,11 @@ for file in files:
         api=server['experimental']['clash_api'];req=urllib.request.Request('http://'+api['external_controller']+'/connections',headers={'Authorization':'Bearer '+api['secret']})
         with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req,timeout=2) as resp:rows=json.load(resp)['connections']
         assert any(row['chains']==['acct-757365722d3031'] and row['upload']>0 and row['download']>0 for row in rows),'unattributed traffic'
+        row=rows[0];assert row['metadata']['sourceIP']=='127.0.0.1' and row['start']
+        close=urllib.request.Request(req.full_url+'/'+row['id'],headers=req.headers,method='DELETE')
+        opener=urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with opener.open(close,timeout=2) as resp:assert resp.status==204
+        with opener.open(req,timeout=2) as resp:assert not any(r['id']==row['id'] for r in json.load(resp)['connections'])
         assert not fetch('127.0.0.1'),'loopback allowed'
         stop(processes.pop(0));inbound['users'].pop(0);Path('server.json').write_text(json.dumps(server));processes.append(start('server.json'))
         assert not fetch('192.0.2.1'),'revoked credential accepted'
