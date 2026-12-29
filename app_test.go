@@ -20,10 +20,11 @@ func TestDrivers(t *testing.T) {
 			s := p.Engine.Issue()
 			peer := p.Engine.Entry(a, s)
 			line, err := render(p, []Peer{peer})
-			if err != nil || line == "" || !strings.Contains(p.Engine.Export(a, s, "panel.example.org", Runtime{Public: "server", TLSCrypt: demoTLSCrypt()}).Content, "panel.example.org") {
+			content := p.Engine.Export(a, s, "panel.example.org", Runtime{Public: "server", TLSCrypt: demoTLSCrypt()}).Content
+			if err != nil || line == "" || !strings.Contains(profileText(t, p.ID, content), "panel.example.org") {
 				t.Fatal("invalid configuration")
 			}
-			if p.ID != "mtproxy" && strings.Contains(line, s) {
+			if (p.ID == "wireguard" || p.ID == "openvpn") && strings.Contains(line, s) {
 				t.Fatal("client secret in server configuration")
 			}
 			invalid := peer
@@ -131,7 +132,8 @@ func TestPanel(t *testing.T) {
 		call("service/"+p.ID+"/remove", true, 409)
 		call("accounts/create", v, 409)
 		out := call("accounts/export", x, 200).Body.String()
-		if p.ID != "openvpn" && !strings.Contains(out, s) {
+		var exported Credential
+		if json.Unmarshal([]byte(out), &exported) != nil || (p.ID != "openvpn" && !strings.Contains(profileText(t, p.ID, exported.Content), s)) {
 			t.Fatal("credential missing")
 		}
 		call("accounts/reset", x, 200)

@@ -21,7 +21,7 @@ type liveSnapshot struct {
 type counter struct{ Up, Down int64 }
 
 func (a *App) identity(x Account) string {
-	if x.Protocol == "mtproxy" {
+	if x.Protocol == "mtproxy" || isXray(x.Protocol) {
 		return x.Name
 	}
 	if x.Protocol == "openvpn" && x.AuthMode != certificateMode {
@@ -56,6 +56,7 @@ func delta(n, old int64) int64 {
 // cannot bill a live session twice. A new daemon has fresh counters.
 func (x *Account) accumulate(gen string, rows []Reading, now int64) (Connection, error) {
 	conn := Connection{State: "offline"}
+	recentTraffic := isXray(x.Protocol)
 	prev := map[string]counter{}
 	next := map[string]counter{}
 	if x.Checkpoints != "" {
@@ -70,8 +71,12 @@ func (x *Account) accumulate(gen string, rows []Reading, now int64) (Connection,
 		}
 		old := prev[id]
 		next[id] = counter{r.Up, r.Down}
-		x.Uploaded += delta(r.Up, old.Up)
-		x.Downloaded += delta(r.Down, old.Down)
+		up, down := delta(r.Up, old.Up), delta(r.Down, old.Down)
+		x.Uploaded += up
+		x.Downloaded += down
+		if recentTraffic && (up > 0 || down > 0) {
+			x.LastSeen = now
+		}
 		if r.Online {
 			conn.State = "online"
 			if conn.Since == 0 || r.Since < conn.Since {
@@ -83,6 +88,9 @@ func (x *Account) accumulate(gen string, rows []Reading, now int64) (Connection,
 		} else if r.Online {
 			x.LastSeen = now
 		}
+	}
+	if recentTraffic && len(rows) > 0 && x.LastSeen > 0 && now >= x.LastSeen && now-x.LastSeen < 180 {
+		conn.State = "online"
 	}
 	x.Checkpoints = ""
 	if len(next) > 0 {
@@ -121,7 +129,7 @@ func (a *App) collect(id string) error {
 					continue
 				}
 				readings = r.Traffic.Rows[key]
-				if len(readings) == 0 && id != "openvpn" {
+				if len(readings) == 0 && id != "openvpn" && !isXray(id) {
 					continue
 				}
 			}

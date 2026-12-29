@@ -12,7 +12,7 @@
 
 [安装与更新](#从-github-安装或更新) · [协议支持](#按需启用服务) · [本地开发](#本地开发与测试) · [更新记录](CHANGELOG.md) · [鸣谢](#鸣谢)
 
-**vgate** 是一款免费、自托管的 VPN 与代理管理面板。你可以按需安装 **WireGuard、OpenVPN 和 MTProxy**，在同一处创建账号、导出客户端配置、查看在线状态和统计流量。
+**vgate** 是一款免费、自托管的 VPN 与代理管理面板。你可以按需安装 **WireGuard、OpenVPN、MTProxy、VLESS、VMess 和 Trojan**，在同一处创建账号、导出客户端配置、查看在线状态和统计流量。
 
 首次部署只启动面板和本机管理服务，不安装任何协议，也不开放 VPN 端口。
 
@@ -69,7 +69,7 @@ cat /var/lib/vgate/initial-password
 | 组件 | 位置与职责 |
 | --- | --- |
 | 宝塔 Go 项目 `vgate` | 普通用户 `vgate`，`/opt/vgate/web/vgate`，只监听 `127.0.0.1:8787`。不再为 Web 建立 systemd 服务。 |
-| 原有宝塔站点 | 通过 `extension/<域名>/vgate.conf` 代理首页、logo、前端资源及 `/api/`（含 WebSocket），保留原证书和 ACME 目录。 |
+| 原有宝塔站点 | 通过 `extension/<域名>/vgate.conf` 代理首页、logo、前端资源及 `/api/`（含 WebSocket）以及 Xray 的 `/vgate-ws/` 入口，保留原证书和 ACME 目录。 |
 | `vgate-agent.service` | 独立的 root 程序 `/usr/local/lib/vgate/engine agent`，只接受本地 `/run/vgate/agent.sock` 上的固定操作。不要与 Web 二进制共享硬链接或项目目录。 |
 | 数据与凭据 | `/var/lib/vgate/vgate.db`、`/var/lib/vgate/key`。SQLite 存储管理员密码哈希、加密的账号凭据及操作记录。`/etc/vgate/services` 含各服务所需的运行配置及密钥，须同等保护。 |
 
@@ -84,10 +84,19 @@ cat /var/lib/vgate/initial-password
 | WireGuard | UDP 51820 | 10.91.0.0/24 | `.conf` |
 | OpenVPN | UDP 1194 | 10.92.0.0/24 | `.ovpn`（默认独立证书，可选用户名和密码） |
 | MTProxy | TCP 8443 | Telegram 专用代理 | 专属链接 |
+| VLESS | 共享 HTTPS 443 | WebSocket + TLS | `vless://` |
+| VMess | 共享 HTTPS 443 | WebSocket + TLS，AEAD | `vmess://`（Base64 JSON） |
+| Trojan | 共享 HTTPS 443 | WebSocket + TLS | `trojan://` |
 
 - 检查端口与网段冲突、云安全组、主机防火墙。WireGuard 需要内核支持，OpenVPN 需要 `/dev/net/tun`。安装使用 apt；MTProxy 使用按提交版本和 SHA-256 固定的第三方 Python 实现，需要访问 GitHub。请在隔离测试机验证实际客户端连接后再交付使用。
-- 启动协议会添加带标签的 IPv4 iptables 规则，隧道还需转发与 NAT。仅提供 IPv4 隧道，未接管 IPv6；云安全组不会被修改。重载防火墙后请复核规则。停止服务会撤销对应规则并关闭该服务自启。
-- 在 **账号管理** 创建、编辑备注与到期时间、停启、重置、导出或删除。每种协议最多 253 个账号。OpenVPN 和 MTProxy 更新凭据列表可能重启服务并短暂中断其他连接。卸载前先删除该协议全部账号；卸载后保留系统依赖与受保护的配置归档。
+- 启动 WireGuard、OpenVPN 或 MTProxy 会添加带标签的 IPv4 iptables 规则，隧道还需转发与 NAT。仅提供 IPv4 隧道，未接管 IPv6；云安全组不会被修改。重载防火墙后请复核规则。停止服务会撤销对应规则并关闭该服务自启。
+- 在 **账号管理** 创建、编辑备注与到期时间、停启、重置、导出或删除。每种协议最多 253 个账号。除 WireGuard 外，更新有效凭据列表可能重启对应服务并短暂中断该协议的其他连接。卸载前先删除该协议全部账号；卸载后保留系统依赖与受保护的配置归档。
+
+### VLESS、VMess 和 Trojan
+
+1. 首次使用这些协议时，请完整部署面板、agent 和配套的 `deploy/vgate.conf`，不要只替换可执行文件。站点需有有效的 HTTPS 证书，并允许客户端访问 `/vgate-ws/vless`、`/vgate-ws/vmess` 或 `/vgate-ws/trojan` 对应路径。若使用反向代理，须支持 WebSocket 升级和 HTTPS 回源，管理页面及 `/api/` 可继续单独限制访问。
+2. 在 **协议中心** 搜索 `Xray` 或 `V2Ray`，按需安装。每个协议单独下载并校验 Xray-core `v26.12.22` 的 Linux amd64 包，使用独立的 systemd 服务。Nginx 负责 TLS 终止并转发至本机 Unix 套接字，不新增公网监听端口，不复制站点私钥，不修改转发和 NAT。
+3. 在 **账号管理 → 创建账号** 添加设备，打开 **凭据**，在支持该协议及 WebSocket + TLS 的客户端中扫码或复制链接导入。二维码由浏览器本地生成，不会将链接发送给第三方。VLESS 和 VMess 使用独立 UUID，Trojan 使用随机密码。二维码和链接均含完整凭据，请勿公开，泄露后立即重置并重新导入。当前不提供 REALITY、原生 TCP 或订阅地址。
 
 ### OpenVPN 连接与认证
 
@@ -127,6 +136,7 @@ runuser -u vgate -- env VGATE_DATA=/var/lib/vgate VGATE_HOST=panel.example.org /
 - **账号管理** 将启用权限和连接状态分开，显示当前连接时间或最近在线时间。上方汇总只统计当前筛选结果。流量从客户端视角计算，上传对应服务端接收字节，下载对应发送字节，按 1024 换算。
 - 面板进程每 5 秒在后台采集，不必打开网页。SQLite 按账号保存累计值和会话计数快照；重启面板不重复累计，重置凭据保留累计值，删除账号一并删除统计。首次采样包含当时尚在运行的会话计数，不回填历史断开的连接。各协议开销口径不同，短会话、断开前最后几秒及采集中断期间的流量可能遗漏，不适用于精确计费。
 - OpenVPN 使用受限的 `/run/vgate-openvpn.status`（status v3），分别匹配证书 CN 和登录用户名，忽略尚未分配地址的握手。WireGuard 用公钥关联收发计数，以最近 180 秒内有握手表示近期活跃。MTProxy 使用仅绑定 `127.0.0.1:18787` 的指标接口，不导出代理链接；不要将此端口公开或反向代理，主机本地进程可以看到用户名和计数。
+- Xray 通过各服务私有的 `stats.sock` 读取每账号的上下行计数，最近 180 秒内观察到新增流量显示为「近期活跃」，不代表仍有连接。不要把此套接字转发到公网。
 - 从 0.2.4 升级会预置统计配置，不强制断开隧道。已有 OpenVPN、MTProxy 在空闲时各重启一次即可，无需更换客户端配置。采集失败时显示「待采集」并保留历史累计值；检查服务状态、OpenVPN 状态文件、MTProxy 本机指标端口冲突。自定义 status 设置不会被覆盖。
 - 协议中心的圣诞横幅在浏览器本地时间 12 月自动显示，其余月份恢复常规样式。
 
@@ -136,6 +146,8 @@ runuser -u vgate -- env VGATE_DATA=/var/lib/vgate VGATE_HOST=panel.example.org /
 npm ci
 npm test                         # 先构建 dist，再编译并运行 Go 测试
 go vet -tags nomsgpack ./...
+# 可选：用本机 Xray 校验三种协议的空配置和多账号配置
+XRAY_BIN=/path/to/xray go test -tags nomsgpack -run TestXrayProfiles
 VGATE_DEMO=1 go run -tags nomsgpack .
 # 在另一终端执行，需要本机 Chrome 且模拟环境无账号、未安装协议
 npm run test:demo
@@ -151,7 +163,7 @@ npm run test:demo
 
 特别感谢 **[Nyr](https://github.com/Nyr)** 的 **[openvpn-install](https://github.com/Nyr/openvpn-install)**。在完善 vgate 的 OpenVPN 部署流程时，我们参考了该项目的 `tls-crypt`、`auth SHA512`、DH 参数配置和 IPv4 SNAT 规则。vgate 的账号管理与服务生命周期由面板自行实现。
 
-感谢 [alexbers/mtprotoproxy](https://github.com/alexbers/mtprotoproxy) 提供 MTProxy 实现，以及 WireGuard、OpenVPN 和其他开源项目的维护者。
+感谢 [alexbers/mtprotoproxy](https://github.com/alexbers/mtprotoproxy) 提供 MTProxy 实现、[XTLS/Xray-core](https://github.com/XTLS/Xray-core) 提供 VLESS、VMess 与 Trojan 实现，以及 WireGuard、OpenVPN 和其他开源项目的维护者。
 
 ## 许可证
 

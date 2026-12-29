@@ -80,7 +80,10 @@ func traffic(id string) Runtime {
 		}
 		rows, err = proxyTraffic(ctx)
 	default:
-		return bad
+		if !isXray(id) {
+			return bad
+		}
+		rows, err = xray(id).traffic(ctx)
 	}
 	if err != nil {
 		return bad

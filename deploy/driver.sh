@@ -2,10 +2,14 @@
 set -euo pipefail
 umask 077
 id=$1; action=$2
-case "$id" in wireguard|openvpn|mtproxy) ;; *) exit 2;; esac
+xray=0
+case "$id" in wireguard|openvpn|mtproxy) ;; vless|vmess|trojan) xray=1;; *) exit 2;; esac
 base=/etc/vgate/services; dir="$base/$id"; unit="vgate-$id.service"; file="/etc/systemd/system/$unit"
 export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l
-healthy(){ systemctl is-active --quiet "$unit"; }
+healthy(){
+ systemctl is-active --quiet "$unit" || return 1
+ if (( xray )); then [[ -S /run/vgate-$id/ws.sock && -S /run/vgate-$id/stats.sock ]]; fi
+}
 # Generate once. Never silently replace a key already referenced by clients.
 openvpn_material(){
  local mode=$1 tmp f
@@ -137,6 +141,13 @@ sync_files(){
       return 1
     fi
   fi;;
+ vless|vmess|trojan)
+  # systemd reads the root-only entries file afresh on each start.
+  if systemctl is-active --quiet "$unit"; then
+    # Frequent account edits must not exhaust systemd's start limit.
+    systemctl reset-failed "$unit"
+    systemctl restart "$unit"; sleep 1; healthy
+  fi;;
  mtproxy)
   { echo 'USERS = {'; cat entries; echo '}'; echo 'PORT=8443'; echo 'MODES={"secure":True}'; echo 'MASK=False'; echo 'LISTEN_ADDR_IPV6=False'; proxy_metrics; } > next
   chgrp vgate-mtp next; chmod 640 next; mv next config.py
@@ -148,9 +159,9 @@ case "$action" in
   exec 8>/run/vgate-install.lock; flock 8
   case "$id" in openvpn) upgrade_openvpn;; mtproxy) upgrade_proxy_metrics;; *) exit 2;; esac
   exit;;
- start) systemctl enable --now "$unit"; if [[ $id == openvpn ]]; then sleep 1; healthy; fi; exit;;
+ start) systemctl enable --now "$unit"; if [[ $id == openvpn || $xray == 1 ]]; then sleep 1; healthy; fi; exit;;
  stop) systemctl disable --now "$unit"; exit;;
- restart) systemctl enable "$unit"; systemctl restart "$unit"; if [[ $id == openvpn ]]; then sleep 1; healthy; fi; exit;;
+ restart) systemctl enable "$unit"; systemctl restart "$unit"; if [[ $id == openvpn || $xray == 1 ]]; then sleep 1; healthy; fi; exit;;
  remove)
   systemctl disable --now "$unit"
   unlink "$file"; systemctl daemon-reload; mv "$dir" "$dir.removed.$(date +%s%N)"; exit;;
@@ -169,11 +180,13 @@ install -d -m 0755 "$dir"; cd "$dir"; touch .vgate
 case "$id" in
  wireguard) pkgs=(wireguard-tools); ! ip link show vgwg0 2>/dev/null || exit 1; subnet=10.91.0.0/24;;
  openvpn) pkgs=(openvpn openssl); test -c /dev/net/tun; ! ip link show tunvg0 2>/dev/null || exit 1; subnet=10.92.0.0/24;;
+ vless|vmess|trojan) pkgs=(curl ca-certificates unzip); cat >entries; test -s entries;;
  mtproxy) [[ -z $(ss -Hlnt 'sport = :18787') ]] || { echo "MTProxy local metrics port in use"; exit 1; }; pkgs=(python3 python3-cryptography curl ca-certificates);;
 esac
 if [[ -n ${subnet:-} && -n $(ip -4 route show match "$subnet" | grep -v '^default' || true) ]]; then echo 'Subnet conflict'; exit 1; fi
 apt-get -o DPkg::Lock::Timeout=60 update -q </dev/null
-apt-get -o DPkg::Lock::Timeout=60 install --no-install-recommends -y iptables "${pkgs[@]}" </dev/null
+if (( ! xray )); then pkgs+=(iptables); fi
+apt-get -o DPkg::Lock::Timeout=60 install --no-install-recommends -y "${pkgs[@]}" </dev/null
 cat > service.tmp <<UNIT
 # managed-by-vgate
 [Unit]
@@ -184,10 +197,14 @@ Wants=network-online.target
 WantedBy=multi-user.target
 [Service]
 WorkingDirectory=$dir
-ExecStartPre=+$base/network $id up
-ExecStopPost=+$base/network $id down
 UMask=0077
 UNIT
+if (( ! xray )); then
+ cat >>service.tmp <<UNIT
+ExecStartPre=+$base/network $id up
+ExecStopPost=+$base/network $id down
+UNIT
+fi
 case "$id" in
 wireguard)
  wg genkey > private; wg pubkey <private >public
@@ -241,6 +258,25 @@ RestartSec=5
 PrivateTmp=true
 UNIT
  ;;
+vless|vmess|trojan)
+ curl --proto '=https' --proto-redir '=https' --max-time 120 --retry 2 -fsSL https://github.com/XTLS/Xray-core/releases/download/v26.12.22/Xray-linux-64.zip -o xray.zip
+ echo '70d9c5eaee8950b117c1a00ee118ae1e65d3bfd4217c7447a4b37b0cb9d7d34e  xray.zip' | sha256sum -c -
+ unzip -p xray.zip xray > xray; chmod 755 xray; rm xray.zip
+ cat >>service.tmp <<UNIT
+DynamicUser=yes
+RuntimeDirectory=vgate-$id
+RuntimeDirectoryMode=0755
+LoadCredential=config.json:$dir/entries
+ExecStartPre=$dir/xray run -test -config %d/config.json
+ExecStart=$dir/xray run -config %d/config.json
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+UNIT
+ ;;
 mtproxy)
  getent passwd vgate-mtp >/dev/null || useradd -r -U -s /usr/sbin/nologin vgate-mtp
  curl --max-time 60 --retry 2 -fsSL https://raw.githubusercontent.com/alexbers/mtprotoproxy/bd5b03cd998eee5e916c5fcea8519d6d2c331d4d/mtprotoproxy.py -o proxy.py
@@ -257,7 +293,8 @@ NoNewPrivileges=yes
 UNIT
  ;;
 esac
-: >entries; echo '[]' >peers.json; sync_files
+if (( ! xray )); then : >entries; fi
+echo '[]' >peers.json; sync_files
 install -m 0644 service.tmp "$file"; systemctl daemon-reload
 if ! systemctl enable --now "$unit" || ! sleep 2 || ! healthy; then
  systemctl disable --now "$unit"; exit 1

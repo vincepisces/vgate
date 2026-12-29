@@ -42,6 +42,9 @@ var catalog = []Protocol{
 	{"wireguard", "WireGuard", "VPN 隧道", "轻量高效，适合手机和电脑日常连接。", "UDP", 51820, "10.91.0.0/24", wireguard{}},
 	{"openvpn", "OpenVPN", "VPN 隧道", "支持证书免密连接或用户名和密码登录。", "UDP", 1194, "10.92.0.0/24", openvpn{}},
 	{"mtproxy", "MTProxy", "专用代理", "通过专属链接为 Telegram 配置代理。", "TCP", 8443, "", mtproxy{}},
+	{"vless", "VLESS", "Xray 代理", "使用 UUID 认证，支持 WebSocket + TLS。", "WSS", 443, "", xray("vless")},
+	{"vmess", "VMess", "Xray 代理", "兼容 V2Ray 客户端，使用 VMess AEAD。", "WSS", 443, "", xray("vmess")},
+	{"trojan", "Trojan", "Xray 代理", "使用独立随机密码，支持 WebSocket + TLS。", "WSS", 443, "", xray("trojan")},
 }
 
 func find(id string) *Protocol {

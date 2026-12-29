@@ -209,6 +209,7 @@ func handle(q Request) Runtime {
 	return state(q.ID)
 }
 func portAvailable(p Protocol) bool {
+	// WSS services reuse Nginx on 443 and bind only Unix sockets.
 	addr := fmt.Sprintf(":%d", p.Port)
 	if strings.Contains(p.Transport, "UDP") {
 		l, e := net.ListenPacket("udp4", addr)
@@ -232,6 +233,12 @@ func run(id, op string) error {
 	cmd := exec.CommandContext(ctx, "/bin/bash", "-eu", "-o", "pipefail", "-c", driver, "vgate-driver", id, op)
 	if op == "upgrade" {
 		cmd.Stdin = strings.NewReader(network)
+	} else if op == "install" && isXray(id) {
+		data, err := xray(id).config(nil)
+		if err != nil {
+			return err
+		}
+		cmd.Stdin = strings.NewReader(data)
 	}
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
@@ -267,6 +274,9 @@ func render(p Protocol, peers []Peer) (string, error) {
 			fmt.Fprintf(&b, "%q: %q,\n", v.Name, v.Key)
 		}
 	}
+	if d, ok := p.Engine.(xray); ok {
+		return d.config(peers)
+	}
 	return b.String(), nil
 }
 func apply(p Protocol, peers []Peer) error {
@@ -283,6 +293,12 @@ func apply(p Protocol, peers []Peer) error {
 	if string(prev) == data {
 		return write(dir+"peers.json", string(j))
 	}
+	// If the new Xray config fails to start, a normal sync would skip the
+	// failed unit. Restore a previously running service, never a stopped one.
+	restore := "sync"
+	if isXray(p.ID) && state(p.ID).State == "running" {
+		restore = "restart"
+	}
 	if e = write(dir+"entries", data); e != nil {
 		return e
 	}
@@ -290,7 +306,7 @@ func apply(p Protocol, peers []Peer) error {
 		e = write(dir+"peers.json", string(j))
 	}
 	if e != nil {
-		if write(dir+"entries", string(prev)) != nil || run(p.ID, "sync") != nil {
+		if write(dir+"entries", string(prev)) != nil || run(p.ID, restore) != nil {
 			log.Print("restore failed; stopping ", p.ID)
 			_ = run(p.ID, "stop")
 		}

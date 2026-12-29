@@ -43,9 +43,31 @@ try {
     );
     await click("凭据");
     await dialog.locator("textarea").waitFor();
-    assert.ok(
-      (await dialog.locator("textarea").inputValue()).includes("localhost"),
-    );
+    const content = await dialog.locator("textarea").inputValue();
+    const qr = dialog.locator("details svg");
+    if (["vless", "vmess", "trojan"].includes(p.ID)) {
+      assert.equal(await qr.isVisible(), false);
+      await dialog.getByText("扫码导入", { exact: true }).click();
+      await qr.waitFor({ state: "visible" });
+      assert.ok(
+        (await qr.locator("path").last().getAttribute("d")).length > 100,
+      );
+      await dialog.getByText("扫码导入", { exact: true }).click();
+    } else assert.equal(await qr.count(), 0);
+    if (p.ID === "vmess") {
+      assert.ok(content.startsWith("vmess://"));
+      const node = JSON.parse(
+        Buffer.from(content.slice(8), "base64").toString(),
+      );
+      assert.equal(node.add, "localhost");
+      assert.equal(node.path, "/vgate-ws/vmess");
+    } else assert.ok(content.includes("localhost"));
+    if (p.ID === "vless" || p.ID === "trojan") {
+      const node = new URL(content);
+      assert.equal(node.protocol, `${p.ID}:`);
+      assert.equal(node.searchParams.get("path"), `/vgate-ws/${p.ID}`);
+      assert.equal(node.searchParams.get("security"), "tls");
+    }
     if (vpn) {
       const profile = await dialog.locator("textarea").inputValue();
       assert.ok(

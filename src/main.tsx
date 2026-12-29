@@ -1,8 +1,12 @@
 import { useState, useEffect, useRef, type FormEvent } from "react";
+import { QRCodeSVG } from "qrcode.react";
 import { createRoot } from "react-dom/client";
 import { siWireguard, siOpenvpn, siTelegram } from "simple-icons";
 import {
   Boxes,
+  ChevronsDown,
+  Waypoints,
+  ShieldEllipsis,
   UsersRound,
   ScrollText,
   ChevronDown,
@@ -132,8 +136,14 @@ const logos: Record<string, typeof siWireguard> = {
   openvpn: siOpenvpn,
   mtproxy: siTelegram,
 };
+const xrayIcons: Record<string, typeof Boxes> = {
+  vless: ChevronsDown,
+  vmess: Waypoints,
+  trojan: ShieldEllipsis,
+};
 function Logo({ id }: { id: string }) {
   const icon = logos[id];
+  const Symbol = xrayIcons[id] || Boxes;
   return (
     <span className={"protocol-logo " + id}>
       {icon ? (
@@ -141,7 +151,7 @@ function Logo({ id }: { id: string }) {
           <path d={icon.path} />
         </svg>
       ) : (
-        <Boxes />
+        <Symbol />
       )}
     </span>
   );
@@ -163,6 +173,7 @@ function Traffic({ account: x }: { account: Account }) {
   const { State, Since } = x.Connection;
   const online = State === "online";
   const wg = x.Protocol === "wireguard";
+  const recent = wg || !!xrayIcons[x.Protocol];
   const pending =
     State === "unknown" && !x.LastSeen && !x.Uploaded && !x.Downloaded;
   return (
@@ -171,7 +182,7 @@ function Traffic({ account: x }: { account: Account }) {
         <span className={`badge ${online ? "running" : State}`}>
           <i className="dot" />
           {online
-            ? wg
+            ? recent
               ? "近期活跃"
               : "在线"
             : State === "unknown"
@@ -180,7 +191,7 @@ function Traffic({ account: x }: { account: Account }) {
         </span>
         {Since ? (
           <small>连接于 {date(Since)}</small>
-        ) : x.LastSeen && (!online || wg) ? (
+        ) : x.LastSeen && (!online || recent) ? (
           <small>
             {wg ? "握手" : "最近"} {date(x.LastSeen)}
           </small>
@@ -564,7 +575,7 @@ function App() {
     (p) =>
       (filter === "全部协议" ||
         (filter === "已安装" ? has(p) : services[p.ID].State === "absent")) &&
-      (p.Name + p.Kind + p.Description)
+      (p.Name + p.Kind + p.Description + (xrayIcons[p.ID] ? " v2ray vray" : ""))
         .toLowerCase()
         .includes(q.toLowerCase().trim()),
   );
@@ -998,6 +1009,8 @@ function App() {
                 每 5 秒刷新 · 从客户端角度统计上传和下载，短连接可能漏计。
                 {rows.some((x) => x.Protocol === "wireguard") &&
                   "WireGuard 在 3 分钟内有握手视为在线。"}
+                {rows.some((x) => xrayIcons[x.Protocol]) &&
+                  "Xray 账号在 3 分钟内有流量视为近期活跃。"}
               </p>
             )}
           </div>
@@ -1108,7 +1121,9 @@ function App() {
                   {d.Demo
                     ? "本地模拟操作，不会修改服务器。"
                     : kind === "install"
-                      ? `将安装依赖并启动服务，放行 ${ports(p)} 端口。${p.Network ? `启用 IPv4 转发与 NAT，使用网段 ${p.Network}。` : ""}请确认云防火墙允许该端口。`
+                      ? xrayIcons[p.ID]
+                        ? "将从 GitHub 下载并校验 Xray-core。服务通过站点的 HTTPS 443 端口接入，不新增公网端口。请确保域名证书有效并支持 WebSocket。"
+                        : `将安装依赖并启动服务，放行 ${ports(p)} 端口。${p.Network ? `启用 IPv4 转发与 NAT，使用网段 ${p.Network}。` : ""}请确认云防火墙允许该端口。`
                       : kind === "remove"
                         ? "移除托管服务和网络规则，保留系统依赖与配置归档。"
                         : "操作可能中断现有连接。"}
@@ -1139,6 +1154,29 @@ function App() {
               cred ? (
                 <>
                   <p>{a?.Name} · 仅向账号本人提供以下内容</p>
+                  {a && xrayIcons[a.Protocol] && (
+                    <div className="info">
+                      在支持 {list.find((x) => x.ID === a.Protocol)?.Name}{" "}
+                      的客户端中扫码或复制链接导入。使用 WebSocket +
+                      TLS，请保持证书校验开启。
+                      <details className="mt-2">
+                        <summary className="cursor-pointer font-medium">
+                          扫码导入
+                        </summary>
+                        <QRCodeSVG
+                          className="mx-auto mt-2 h-auto max-w-full"
+                          title="客户端导入二维码"
+                          value={cred.Content}
+                          level="M"
+                          marginSize={4}
+                          size={288}
+                        />
+                        <p className="mt-1 text-center">
+                          二维码包含完整凭据，请勿公开。
+                        </p>
+                      </details>
+                    </div>
+                  )}
                   {a?.Protocol === "openvpn" && !cred.Password && (
                     <p className="info">
                       证书免密连接。配置文件包含私钥，请妥善保管。
