@@ -24,7 +24,7 @@ import (
 //go:embed dist
 var web embed.FS
 
-const version = "0.6.0"
+const version = "0.6.1"
 
 type Account struct {
 	ID                               uint   `gorm:"primaryKey"`
