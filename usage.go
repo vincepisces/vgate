@@ -4,7 +4,10 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
+	"github.com/gin-gonic/gin"
+	"gorm.io/gorm/clause"
 	"log"
+	"strconv"
 	"time"
 
 	"gorm.io/gorm"
@@ -103,59 +106,113 @@ func (x *Account) accumulate(gen string, rows []Reading, now int64) (Connection,
 	return conn, nil
 }
 
-func (a *App) collect(id string) error {
-	var accounts []Account
-	if err := a.db.Where("protocol = ? AND enabled = ?", id, true).Find(&accounts).Error; err != nil {
-		return err
+type Daily struct {
+	AccountID uint   `gorm:"primaryKey;autoIncrement:false"`
+	Day       string `gorm:"primaryKey"`
+	Up, Down  int64
+}
+
+func monthUTC(t time.Time) string { return t.UTC().Format("2006-01") }
+func (x Account) used() (int64, int64) {
+	if x.Monthly {
+		return x.MonthUp, x.MonthDown
 	}
-	if len(accounts) == 0 {
-		return nil
+	return x.Uploaded, x.Downloaded
+}
+func (x Account) exhausted() bool {
+	up, down := x.used()
+	return x.Quota > 0 && (up >= x.Quota || down >= x.Quota-up)
+}
+func (a *App) history(c *gin.Context) {
+	id, e := strconv.ParseUint(c.Param("id"), 10, 32)
+	if e != nil || id == 0 {
+		fail(c, 400, "无效账号")
+		return
+	}
+	var days []Daily
+	if a.db.Where("account_id = ? AND day >= ?", id, time.Now().UTC().AddDate(-1, 0, 0).Format(time.DateOnly)).Order("day desc").Find(&days).Error != nil {
+		fail(c, 500, "无法查询用量")
+		return
+	}
+	c.JSON(200, days)
+}
+func (a *App) collect(id string) error {
+	var count int64
+	if e := a.db.Model(&Account{}).Where("protocol = ?", id).Count(&count).Error; e != nil || count == 0 {
+		return e
 	}
 	r := a.engine.Call(Request{ID: id, Action: "traffic"})
-	if r.Traffic == nil {
-		a.live.Delete(id)
-		return nil
-	}
-	sample := liveSnapshot{time.Now(), map[uint]Connection{}}
+	return a.record(id, r.Traffic, time.Now())
+}
+func (a *App) record(id string, traffic *Traffic, now time.Time) error {
+	sample := liveSnapshot{now, map[uint]Connection{}}
+	pending := false
 	err := a.db.Transaction(func(tx *gorm.DB) error {
+		var accounts []Account
+		if e := tx.Where("protocol = ?", id).Find(&accounts).Error; e != nil {
+			return e
+		}
 		for _, x := range accounts {
-			if !active(x) {
-				continue
-			}
-			var readings []Reading
-			if id != "openvpn" || len(r.Traffic.Rows) > 0 {
-				key := a.identity(x)
-				if key == "" {
-					continue
-				}
-				readings = r.Traffic.Rows[key]
-				if len(readings) == 0 && id != "openvpn" && !isXray(id) {
-					continue
-				}
-			}
 			before := x
-			c, e := x.accumulate(r.Traffic.Generation, readings, sample.at.Unix())
-			if e != nil {
-				return e
+			if x.Month != monthUTC(now) {
+				x.Month = monthUTC(now)
+				x.MonthUp, x.MonthDown = 0, 0
 			}
-			if x.LastSeen != before.LastSeen || x.Checkpoints != before.Checkpoints {
-				// Skip an account deleted, disabled or re-keyed while collecting.
-				res := tx.Model(&Account{}).Where("id = ? AND enabled = ? AND secret = ?", x.ID, true, x.Secret).Select("Uploaded", "Downloaded", "LastSeen", "Checkpoints").Updates(&x)
-				if res.Error != nil {
-					return res.Error
-				}
-				if res.RowsAffected == 0 {
-					continue
+			if traffic != nil && active(before) {
+				key := a.identity(x)
+				rows := traffic.Rows[key]
+				if key != "" && (len(rows) > 0 || id == "openvpn" || isXray(id)) {
+					conn, e := x.accumulate(traffic.Generation, rows, now.Unix())
+					if e != nil {
+						return e
+					}
+					sample.accounts[x.ID] = conn
 				}
 			}
-			sample.accounts[x.ID] = c
+			up, down := x.Uploaded-before.Uploaded, x.Downloaded-before.Downloaded
+			if up > 0 || down > 0 {
+				x.MonthUp += up
+				x.MonthDown += down
+				d := Daily{x.ID, now.UTC().Format(time.DateOnly), up, down}
+				if e := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "account_id"}, {Name: "day"}}, DoUpdates: clause.Assignments(map[string]any{"up": gorm.Expr("up + ?", up), "down": gorm.Expr("down + ?", down)})}).Create(&d).Error; e != nil {
+					return e
+				}
+			}
+			if before.exhausted() != x.exhausted() {
+				x.NeedsSync = true
+			}
+			pending = pending || x.NeedsSync
+			if x.Month != before.Month || x.LastSeen != before.LastSeen || x.Checkpoints != before.Checkpoints {
+				if e := tx.Model(&x).Select("Uploaded", "Downloaded", "Month", "MonthUp", "MonthDown", "LastSeen", "Checkpoints", "NeedsSync").Updates(&x).Error; e != nil {
+					return e
+				}
+			}
 		}
 		return nil
 	})
-	if err == nil {
+	if err != nil {
+		return err
+	}
+	if traffic == nil {
+		a.live.Delete(id)
+	} else {
 		a.live.Store(id, sample)
 	}
-	return err
+	// Keep the pending bit across failed syncs and restarts. Never change Enabled on rollover.
+	if !pending || a.busy(id, "同步配额") {
+		return nil
+	}
+	defer a.busy(id, "")
+	peers, e := a.peers(a.db, find(id))
+	if e != nil {
+		return e
+	}
+	if result := a.engine.Call(Request{ID: id, Action: "sync", Peers: peers}); result.Error != "" {
+		a.audit("同步配额", id, "失败，将重试")
+		return errStats
+	}
+	a.audit("同步配额", id, "成功")
+	return a.db.Model(&Account{}).Where("protocol = ? AND needs_sync = ?", id, true).Update("needs_sync", false).Error
 }
 func (a *App) watchTraffic(id string) {
 	for {

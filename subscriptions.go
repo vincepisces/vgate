@@ -138,9 +138,18 @@ func (a *App) subscribe(c *gin.Context) {
 	}
 	var proxies, outbounds []node
 	var links, names []string
-	var up, down int64
+	var up, down, total int64
+	unlimited := false
 	for _, x := range rows {
-		if !active(x) || !subscribable(x.Protocol) {
+		if !subscribable(x.Protocol) || !x.Enabled || (x.Expires != 0 && x.Expires <= time.Now().Unix()) {
+			continue
+		}
+		u, d := x.used()
+		up += u
+		down += d
+		total += x.Quota
+		unlimited = unlimited || x.Quota == 0
+		if !active(x) {
 			continue
 		}
 		key, err := a.secret(x)
@@ -157,8 +166,7 @@ func (a *App) subscribe(c *gin.Context) {
 		outbounds = append(outbounds, outbound)
 		names = append(names, proxy["name"].(string))
 		links = append(links, link)
-		up += x.Uploaded
-		down += x.Downloaded
+
 	}
 	if len(links) == 0 {
 		c.Status(404)
@@ -190,7 +198,10 @@ func (a *App) subscribe(c *gin.Context) {
 		c.Status(500)
 		return
 	}
-	c.Header("Subscription-Userinfo", fmt.Sprintf("upload=%d; download=%d; total=0; expire=%d", up, down, s.Expires))
+	if unlimited {
+		total = 0
+	}
+	c.Header("Subscription-Userinfo", fmt.Sprintf("upload=%d; download=%d; total=%d; expire=%d", up, down, total, s.Expires))
 	c.Header("Content-Disposition", "attachment; filename=vgate."+ext)
 	c.Data(200, mime, data)
 }

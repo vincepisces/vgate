@@ -67,7 +67,9 @@ func random(n int) []byte {
 }
 func token(n int) string     { return base64.RawURLEncoding.EncodeToString(random(n)) }
 func digest(s string) string { h := sha256.Sum256([]byte(s)); return hex.EncodeToString(h[:]) }
-func active(a Account) bool  { return a.Enabled && (a.Expires == 0 || a.Expires > time.Now().Unix()) }
+func active(a Account) bool {
+	return a.Enabled && !a.exhausted() && (a.Expires == 0 || a.Expires > time.Now().Unix())
+}
 
 type wireguard struct{}
 

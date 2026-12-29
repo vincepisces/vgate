@@ -159,8 +159,9 @@ func (a *App) account(c *gin.Context) {
 	var v struct {
 		Account
 		Password string
+		Count    int
 	}
-	if accountActions[op] == "" || c.ShouldBindJSON(&v) != nil || find(v.Protocol) == nil || len([]rune(v.Note)) > 100 || v.Expires < 0 {
+	if accountActions[op] == "" || c.ShouldBindJSON(&v) != nil || find(v.Protocol) == nil || len([]rune(v.Note)) > 100 || v.Expires < 0 || v.Quota < 0 || v.Quota > 1<<52 || v.Count < 0 || v.Count > 50 || (v.Count > 1 && (op != "create" || (v.Protocol == "openvpn" && v.AuthMode == passwordMode))) {
 		fail(c, 400, "无效参数")
 		return
 	}
@@ -178,71 +179,78 @@ func (a *App) account(c *gin.Context) {
 	var x Account
 	var out any = true
 	err := a.db.Transaction(func(tx *gorm.DB) error {
-		if op == "create" {
-			if !username.MatchString(v.Name) {
-				return errors.New("账号名为 2–32 位字母、数字、点、横线或下划线，须以字母或数字开头")
-			}
-			x = Account{Protocol: p.ID, Name: v.Name, Enabled: true, Note: v.Note, Expires: v.Expires}
-			var occupied []int
-			if tx.Model(&Account{}).Where("protocol = ?", p.ID).Pluck("slot", &occupied).Error != nil {
-				return errors.New("查询失败")
-			}
-			sort.Ints(occupied)
-			x.Slot = 2
-			for _, n := range occupied {
-				if n == x.Slot {
-					x.Slot++
+		for i := 1; i <= max(1, v.Count); i++ {
+			if op == "create" {
+				name := v.Name
+				if v.Count > 1 {
+					name = fmt.Sprintf("%s-%02d", v.Name, i)
 				}
+				if !username.MatchString(name) {
+					return errors.New("账号名为 2–32 位字母、数字、点、横线或下划线，须以字母或数字开头")
+				}
+				x = Account{Protocol: p.ID, Name: name, Quota: v.Quota, Monthly: v.Monthly, Month: monthUTC(time.Now()), Enabled: true, Note: v.Note, Expires: v.Expires}
+				var occupied []int
+				if tx.Model(&Account{}).Where("protocol = ?", p.ID).Pluck("slot", &occupied).Error != nil {
+					return errors.New("查询失败")
+				}
+				sort.Ints(occupied)
+				x.Slot = 2
+				for _, n := range occupied {
+					if n == x.Slot {
+						x.Slot++
+					}
+				}
+				if x.Slot > 254 {
+					return errors.New("该协议已达到 253 个账号上限")
+				}
+			} else if v.ID == 0 || tx.Where("protocol = ?", p.ID).First(&x, v.ID).Error != nil {
+				return errors.New("账号不存在")
 			}
-			if x.Slot > 254 {
-				return errors.New("该协议已达到 253 个账号上限")
+			switch op {
+			case "export":
+				if !active(x) {
+					return errors.New("该账号已停用、过期或用尽配额")
+				}
+				s, e := a.secret(x)
+				if e != nil {
+					return errors.New("凭据解密失败")
+				}
+				if p.ID == "openvpn" {
+					r = a.engine.Call(Request{ID: p.ID, Action: "profile"})
+				}
+				cred := p.Engine.Export(x, s, a.host, r)
+				if r.Error != "" || cred.Content == "" {
+					return errors.New("无法导出配置，请检查服务端证书及密钥")
+				}
+				out = cred
+				return nil
+			case "toggle":
+				x.Enabled = !x.Enabled
+				if !x.Enabled {
+					x.Checkpoints = ""
+				}
+			case "edit":
+				x.Note = v.Note
+				x.Quota, x.Monthly = v.Quota, v.Monthly
+				x.Expires = v.Expires
 			}
-		} else if v.ID == 0 || tx.Where("protocol = ?", p.ID).First(&x, v.ID).Error != nil {
-			return errors.New("账号不存在")
-		}
-		switch op {
-		case "export":
-			if !active(x) {
-				return errors.New("该账号已停用或过期")
+			if p.ID == "openvpn" && (op == "create" || op == "edit" || op == "reset") {
+				if err := a.setOpenVPN(tx, &x, op, v.AuthMode, v.Login, v.Password); err != nil {
+					return err
+				}
+			} else if op == "create" || op == "reset" {
+				x.Secret = a.box.Seal(nil, nil, []byte(p.Engine.Issue()), []byte(p.ID+":"+x.Name))
 			}
-			s, e := a.secret(x)
-			if e != nil {
-				return errors.New("凭据解密失败")
-			}
-			if p.ID == "openvpn" {
-				r = a.engine.Call(Request{ID: p.ID, Action: "profile"})
-			}
-			cred := p.Engine.Export(x, s, a.host, r)
-			if r.Error != "" || cred.Content == "" {
-				return errors.New("无法导出配置，请检查服务端证书及密钥")
-			}
-			out = cred
-			return nil
-		case "toggle":
-			x.Enabled = !x.Enabled
-			if !x.Enabled {
+			if op == "reset" {
 				x.Checkpoints = ""
 			}
-		case "edit":
-			x.Note = v.Note
-			x.Expires = v.Expires
-		}
-		if p.ID == "openvpn" && (op == "create" || op == "edit" || op == "reset") {
-			if err := a.setOpenVPN(tx, &x, op, v.AuthMode, v.Login, v.Password); err != nil {
-				return err
+			if op == "delete" {
+				if tx.Where("account_id = ?", x.ID).Delete(&Daily{}).Error != nil || tx.Delete(&x).Error != nil {
+					return errors.New("删除失败")
+				}
+			} else if tx.Save(&x).Error != nil {
+				return errors.New("保存失败，请检查是否重名")
 			}
-		} else if op == "create" || op == "reset" {
-			x.Secret = a.box.Seal(nil, nil, []byte(p.Engine.Issue()), []byte(p.ID+":"+x.Name))
-		}
-		if op == "reset" {
-			x.Checkpoints = ""
-		}
-		if op == "delete" {
-			if tx.Delete(&x).Error != nil {
-				return errors.New("删除失败")
-			}
-		} else if tx.Save(&x).Error != nil {
-			return errors.New("保存失败，请检查是否重名")
 		}
 		peers, e := a.peers(tx, p)
 		if e != nil {
@@ -258,6 +266,10 @@ func (a *App) account(c *gin.Context) {
 		fail(c, 409, err.Error())
 		return
 	}
-	a.audit(accountActions[op], p.Name+" / "+x.Name, "成功")
+	target := x.Name
+	if v.Count > 1 {
+		target = fmt.Sprintf("%s × %d", v.Name, v.Count)
+	}
+	a.audit(accountActions[op], p.Name+" / "+target, "成功")
 	c.JSON(200, out)
 }

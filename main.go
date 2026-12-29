@@ -40,6 +40,10 @@ type Account struct {
 	Note                           string
 	CreatedAt                      time.Time
 	Uploaded, Downloaded, LastSeen int64
+	Quota, MonthUp, MonthDown      int64
+	Monthly                        bool
+	Month                          string
+	NeedsSync                      bool       `json:"-"`
 	Checkpoints                    string     `json:"-"`
 	Connection                     Connection `gorm:"-"`
 }
@@ -141,7 +145,7 @@ func newApp(dir, host string, demo bool) *App {
 	sql, e := db.DB()
 	must(e)
 	sql.SetMaxOpenConns(1)
-	must(db.AutoMigrate(&Admin{}, &Account{}, &Subscription{}, &Event{}))
+	must(db.AutoMigrate(&Admin{}, &Account{}, &Subscription{}, &Daily{}, &Event{}))
 	a := &App{db: db, dir: dir, host: host, demo: demo, box: box, engine: socketEngine{}, sessions: map[string]time.Time{}, attempts: map[string][]time.Time{}, jobs: map[string]string{}}
 	if demo {
 		a.engine = &simulator{states: map[string]string{}}
@@ -293,6 +297,7 @@ func (a *App) router() *gin.Engine {
 		c.JSON(200, true)
 	})
 	api.GET("/overview", a.overview)
+	api.GET("/usage/:id", a.history)
 	api.GET("/progress", a.progress)
 	api.POST("/service/:id/:action", a.action)
 	api.POST("/subscriptions/:action", a.subscription)

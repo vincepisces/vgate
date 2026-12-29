@@ -65,6 +65,10 @@ type Account = {
   Note: string;
   Enabled: boolean;
   Expires: number;
+  Quota: number;
+  MonthUp: number;
+  MonthDown: number;
+  Monthly: boolean;
   Uploaded: number;
   Downloaded: number;
   LastSeen: number;
@@ -172,6 +176,61 @@ function bytes(n: number) {
   }
   return `${Number(n.toFixed(i ? 2 : 0))} ${units[i]}`;
 }
+const used = (x: Account) =>
+  x.Monthly ? x.MonthUp + x.MonthDown : x.Uploaded + x.Downloaded;
+const exhausted = (x: Account) => x.Quota > 0 && used(x) >= x.Quota;
+function History({ account: x }: { account: Account }) {
+  type Day = { Day: string; Up: number; Down: number };
+  const [rows, setRows] = useState<Day[]>(),
+    [monthly, setMonthly] = useState(false),
+    [error, setError] = useState("");
+  useEffect(() => {
+    api("usage/" + x.ID)
+      .then(setRows)
+      .catch((e) => setError(e.message));
+  }, [x.ID]);
+  const buckets = new Map<string, Day>();
+  for (const row of rows || []) {
+    const Day = row.Day.slice(0, monthly ? 7 : 10);
+    const b = buckets.get(Day) || { Day, Up: 0, Down: 0 };
+    b.Up += row.Up;
+    b.Down += row.Down;
+    buckets.set(Day, b);
+  }
+  return (
+    <details>
+      <summary className="cursor-pointer text-sm text-blue-700">
+        用量统计 · 本月 {bytes(x.MonthUp + x.MonthDown)}
+      </summary>
+      <div className="row py-2">
+        <small>近一年 · UTC · 仅显示有流量的日期</small>
+        <select
+          aria-label="统计周期"
+          value={monthly ? "month" : "day"}
+          onChange={(e) => setMonthly(e.target.value === "month")}
+        >
+          <option value="day">按日</option>
+          <option value="month">按月</option>
+        </select>
+      </div>
+      <div className="max-h-52 overflow-auto">
+        {error ||
+          (!rows
+            ? "正在加载"
+            : !rows.length
+              ? "暂无流量记录"
+              : Array.from(buckets.values()).map((d) => (
+                  <div className="row py-1 text-sm" key={d.Day}>
+                    <span>{d.Day}</span>
+                    <span>↑ {bytes(d.Up)}</span>
+                    <span>↓ {bytes(d.Down)}</span>
+                  </div>
+                )))}
+      </div>
+    </details>
+  );
+}
+
 function Traffic({ account: x }: { account: Account }) {
   const { State, Since } = x.Connection;
   const online = State === "online";
@@ -471,6 +530,32 @@ function AccountFields({
         />
       </label>
       {protocol === "openvpn" && <OpenVPNFields account={account} />}
+      {!account && protocol !== "openvpn" && (
+        <label>
+          创建数量（批量时追加 -01、-02…）
+          <input name="Count" type="number" min={1} max={50} defaultValue={1} />
+        </label>
+      )}
+      <label>
+        流量配额（GiB，0 不限）
+        <input
+          name="Quota"
+          type="number"
+          step="any"
+          min={0}
+          max={4194304}
+          defaultValue={(account?.Quota || 0) / 2 ** 30}
+        />
+      </label>
+      <label className="auth-toggle">
+        <input
+          type="checkbox"
+          name="Monthly"
+          defaultChecked={account?.Monthly}
+        />
+        每月 1 日重置配额（UTC）
+      </label>
+      {account && <History account={account} />}
     </>
   );
 }
@@ -502,7 +587,7 @@ function Subscriptions({
     data.Subscribable.includes(x.Protocol),
   );
   const eligible = (x: Account) =>
-    x.Enabled && (!x.Expires || x.Expires * 1000 > Date.now());
+    x.Enabled && !exhausted(x) && (!x.Expires || x.Expires * 1000 > Date.now());
   function close() {
     show(undefined);
     setError("");
@@ -930,6 +1015,9 @@ function App() {
           ID: a?.ID,
           Protocol: a?.Protocol,
           ...data,
+          Count: Number(data.Count || 1),
+          Quota: Math.round(Number(data.Quota || 0) * 2 ** 30),
+          Monthly: data.Monthly === "on",
           Expires:
             typeof data.Expires === "string"
               ? data.Expires
@@ -1245,7 +1333,9 @@ function App() {
                           ? "已停用"
                           : x.Expires && x.Expires * 1000 < Date.now()
                             ? "已过期"
-                            : "已启用";
+                            : exhausted(x)
+                              ? "配额已用尽"
+                              : "已启用";
                         return (
                           <tr key={x.ID}>
                             <td>
@@ -1258,6 +1348,12 @@ function App() {
                                 </small>
                               )}
                               <small className="block">{x.Note}</small>
+                              {x.Quota > 0 && (
+                                <small className="block">
+                                  {x.Monthly ? "本月" : "累计"} {bytes(used(x))}{" "}
+                                  / {bytes(x.Quota)}
+                                </small>
+                              )}
                             </td>
                             <td>
                               <span className="flex items-center gap-2">
